@@ -36,12 +36,12 @@ def cutouts(sheet, top_count=4):
     return mask, ordered
 
 
-def register(sheet, output, *, chin=.34, hem=.76, hair=.64):
+def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None):
     """Use normalized top-to-sole landmarks, independent of the sheet's cell sizes."""
     if not (.21 <= chin <= .47 and chin + .16 <= hem <= .99 and .15 <= hair <= 1.):
         raise ValueError('Check the normalized chin, garment hem and hair-tip landmarks')
     sheet = Path(sheet).resolve()
-    mask, boxes = cutouts(sheet)
+    mask, boxes = layout or cutouts(sheet)
     head, locks, front, rear, *limbs = boxes
     # Use the central run of the head and garment, excluding projecting ears and tails.
     def section(box, at):
@@ -154,12 +154,12 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64):
     return recipe
 
 
-def register_compact(sheet, output, shoulder=.36, base=.82, reach=.28):
+def register_compact(sheet, output, shoulder=.36, base=.82, reach=.28, *, layout=None):
     """Fit an uninterrupted head and belly, with the limb roots buried in the silhouette."""
     if not (.12 <= shoulder < base - .12 and .48 <= base <= .96 and .08 <= reach <= .62):
         raise ValueError('Check the compact shoulder, body base and shoulder-to-tip length')
     sheet = Path(sheet).resolve()
-    mask, (front, rear, *limbs) = cutouts(sheet, top_count=2)
+    mask, (front, rear, *limbs) = layout or cutouts(sheet, top_count=2)
     shoulder, base, reach = 1000*shoulder, 1000*base, 1000*reach
     width = base * (front[2]-front[0])/(front[3]-front[1])
     center = 500.

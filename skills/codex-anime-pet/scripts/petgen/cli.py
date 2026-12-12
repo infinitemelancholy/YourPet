@@ -26,7 +26,7 @@ def parser():
     chat.add_argument('--face', type=float, nargs=9, metavar='PX',
                       help='Override automatic detection with eye centres, mouth centre, eye radii and mouth half width in the cropped face texture')
     chat.add_argument('--proportions', type=float, nargs=3, metavar=('A', 'B', 'C'),
-                      help='Chin, hem, hair tip y or compact shoulder y, body base y, arm length. Fractions of height')
+                      help='Override automatic proportions. Chin, hem, hair tip y or compact shoulder y, body base y, arm length as fractions of height')
     subject = chat.add_mutually_exclusive_group()
     subject.add_argument('--actor-track-id')
     subject.add_argument('--selection', type=Path, help='Reviewed per-frame subject selection')

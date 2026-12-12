@@ -1,0 +1,212 @@
+"""Estimate standing landmarks from the original character and the reviewed cutouts."""
+import cv2
+import numpy as np
+from PIL import Image, ImageOps
+from scipy.ndimage import gaussian_filter, gaussian_filter1d
+
+from .motion_reference import DWPoseOpenCV
+
+
+def _width(mask):
+    """Smoothed horizontal coverage in units of the image height."""
+    return gaussian_filter1d(mask.sum(axis=1) / len(mask), max(1., .013*len(mask)))
+
+
+def _band(width, start, end):
+    return np.median(width[round(len(width)*start):round(len(width)*end)])
+
+
+def _garment_error(subject, pixels, mask):
+    """Colour error on a sleeveless central patch, over possible garment scales."""
+    h, w = mask.shape
+    centre = round(np.where(mask)[1].mean())
+    radius = min(w//3, round(.28*h))
+    patch = slice(max(0, centre-radius), min(w, centre+radius))
+    pixels = pixels[:, patch]
+    mask = mask[:, patch].astype(np.uint8)
+    view = cv2.resize(subject, (round(224*subject.shape[1]/len(subject)), 224),
+                      interpolation=cv2.INTER_AREA)[36:208]
+    best = np.inf
+    for height in range(60, 136, 8):
+        width = round(height*pixels.shape[1]/h)
+        if width > view.shape[1]:
+            break
+        template = cv2.resize(pixels, (width, height), interpolation=cv2.INTER_AREA)
+        active = cv2.resize(mask, (width, height), interpolation=cv2.INTER_NEAREST)
+        error = cv2.matchTemplate(view, template, cv2.TM_SQDIFF, mask=active)
+        best = min(best, np.sqrt(max(0., error.min()) / (3*active.sum())))
+    return best
+
+
+def _figure(reference, garment):
+    with Image.open(reference) as source:
+        source = ImageOps.exif_transpose(source).convert('RGBA')
+        source.thumbnail((1536, 2048))
+        rgba = np.asarray(source)
+    rgb, mask = rgba[:, :, :3], rgba[:, :, 3] >= 128
+    if mask.mean() > .985:
+        # A solid studio background also gives a usable silhouette. Avoid
+        # treating a busy scene or a cropped portrait as a standing figure.
+        border = np.vstack((rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]))
+        background = np.median(border, axis=0)
+        noise = np.percentile(np.max(abs(border-background), axis=1), 87)
+        if noise > 48:
+            return None
+        mask = np.max(abs(rgb-background), axis=2) > max(25, noise)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8))
+    figures = []
+    for i, (x, y, w, h, area) in enumerate(stats[1:], 1):
+        if h < max(96, .40*len(rgb)) or w < .12*h or area < .08*h*h:
+            continue
+        solid = labels[y:y+h, x:x+w] == i
+        image = np.where(solid[:, :, None], rgb[y:y+h, x:x+w], np.uint8(247))
+        figures.append((image, solid))
+    if len(figures) == 1:
+        return figures[0]
+    if not figures or garment is None:
+        return None
+    # A costume lineup can show several versions of the same face.
+    score = sorted((_garment_error(rgb, *garment), i)
+                   for i, (rgb, _) in enumerate(figures))
+    if score[0][0] < min(60., .8*score[1][0]):
+        return figures[score[0][1]]
+    return None
+
+
+def _compact(solid, pieces):
+    # Locate the belly where the single silhouette splits above both feet.
+    h, w = solid.shape
+    middle = solid[:, w//3:2*w//3]
+    # A tapered belly can leave the sides of the middle third empty.
+    # Only count a gap with material on both sides of the missing run.
+    inner = np.maximum.accumulate(solid, axis=1) & np.maximum.accumulate(solid[:, ::-1], axis=1)[:, ::-1]
+    open_rows = (inner[:, w//3:2*w//3] & ~middle).any(axis=1)
+    below = max(round(.48*h), _width(solid).argmax())
+    gap = gaussian_filter1d(open_rows.astype(float), max(1., h*.01))
+    split = np.flatnonzero(gap[below:round(.96*h)] > .5)
+    if not split.size:
+        return None
+    base = (below+split[0])/h
+    # The leg and arm cutouts share a drawing scale. Use the same hidden
+    # root fractions as register_compact to recover the shoulder-to-tip span.
+    hip = base - min(.095, (1-base)*.44)
+    arm_height = (1-hip)/.89 * sum(map(len, pieces[2:4]))/sum(map(len, pieces[4:]))
+    reach = .875*arm_height
+    upper = _width(pieces[0])
+    slope = np.gradient(upper)
+    start = round(.18*len(upper))
+    join = start + slope[start:round(.5*len(upper))].argmax()
+    shoulder = base*join/len(upper) + .125*arm_height
+    if .12 <= shoulder < base-.12 and .08 <= reach <= .62:
+        return shoulder, base, reach
+    return None
+
+
+def _humanoid(image, solid, outfit):
+    h = len(image)
+    pad = round(.04*h)
+    query = np.pad(image, ((pad, pad), (pad, pad), (0, 0)), constant_values=247)
+    people = DWPoseOpenCV().infer(query, allow_full_frame_inference=True)['observations']
+    if len(people) != 1:
+        return None
+    pose = {p['name']: (p['y']-pad)/h for p in people[0]['joints'] if p['score'] >= .30}
+    if not {'face_8', 'left_hip', 'right_hip', 'left_ankle', 'right_ankle'} <= pose.keys():
+        return None
+    source_chin = pose['face_8']
+    hip = .5*(pose['left_hip']+pose['right_hip'])
+    ankles = pose['left_ankle'], pose['right_ankle']
+    if not (.07 < source_chin < .47 and source_chin+.15 < hip < .73
+            and hip < min(ankles) and .78 < max(ankles) < 1.04):
+        return None
+    # Preserve a chibi head. For a full-height portrait, fit the rest of
+    # the outfit into the two remaining head lengths.
+    chin = source_chin if source_chin >= .24 else 1/3
+    outfit = _width(outfit)
+    if _band(outfit, .74, .9) > 1.15*_band(outfit, .15, .30):
+        # A flared lower panel ends where the silhouette narrows to the legs.
+        narrowing = -np.gradient(_width(solid))
+        start = round((hip-.025)*h)
+        end = round(min(.92, max(ankles))*h)
+        edge = start + narrowing[start:end].argmax()
+        if narrowing[edge]*h < 1.:
+            return None
+        hem_at = edge/h
+    else:
+        # A jacket ends just below the hip sockets, covering the leg roots.
+        hem_at = hip+.05*(1-source_chin)
+    hem = chin+(hem_at-source_chin)*(1-chin)/(1-source_chin)
+    if chin+.16 <= hem <= .99:
+        return chin, hem, source_chin
+    return None
+
+
+def _visible_tip(image, solid, source_chin, colours):
+    """Follow hair-coloured regions down from the head, excluding the garment palette."""
+    def density(rgb):
+        # A smoothed colour histogram tolerates differences in shading
+        # between the source and the redrawn parts.
+        bins = (rgb // 8) @ np.array([1024, 32, 1])
+        hist = np.bincount(bins, minlength=32**3).reshape((32,)*3)
+        return gaussian_filter(hist / len(rgb), 1.3)
+
+    height = 400
+    size = (round(height*image.shape[1]/len(image)), height)
+    pixels = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+    visible = cv2.resize(solid.astype(np.uint8), size, interpolation=cv2.INTER_NEAREST)
+    index = tuple(np.moveaxis(pixels // 8, 2, 0))
+    hair = density(colours[1])[index]
+    cloth = density(np.vstack(colours[2:]))[index]
+    visible &= (hair > 5*cloth) & (hair > .00007)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(visible)
+    # A few matching pixels on the collar or a narrow strand draped
+    # over the front do not establish the length of the whole back.
+    continuous = [i for i, (_, y, _, h, _) in enumerate(stats[1:], 1)
+                  if y <= height*source_chin and y+h > height*(source_chin+.10)]
+    if continuous:
+        width = _width(np.isin(labels, continuous))
+        rows = np.flatnonzero(width > .03)
+        if rows.size and rows[-1]/height > source_chin+.10:
+            return (rows[-1]+1)/height
+    return None
+
+
+def _hair(chin, pieces, tip):
+    if tip is not None:
+        return tip
+    head, back = map(_width, pieces[:2])
+    # Each cutout fills its own cell. Recover relative length by fitting
+    # the two skull widths. A short rear view belongs on the head itself.
+    face = _band(head, .46, .64)
+    if _band(back, .35, .5) >= .8*face:
+        return chin
+    # Use the narrower crown widths to discount bows and side tufts.
+    crown = np.percentile(back[round(.15*len(back)):round(.40*len(back))], 25)
+    return float(np.clip(chin*face/crown, chin, 1.))
+
+
+def estimate(reference, sheet, layout, compact):
+    """Measure a standing reference. A portrait still supplies hair via the cutouts."""
+    mask, boxes = layout
+    pieces = [mask[y:end, x:right] for x, y, right, end in boxes]
+    if compact:
+        figure = _figure(reference, None)
+        values = _compact(figure[1], pieces) if figure is not None else None
+        if values is None:
+            return [.36, .82, .28], 'template'
+        source = 'reference'
+    else:
+        with Image.open(sheet) as atlas:
+            pixels = np.asarray(atlas.convert('RGB'))
+        tiles = [pixels[y:end, x:right] for x, y, right, end in boxes]
+        figure = _figure(reference, (tiles[2], pieces[2]))
+        body = _humanoid(*figure, pieces[2]) if figure is not None else None
+        chin, hem, original = body or (.34, .76, None)
+        tip = None
+        if body:
+            colours = [tile[part] for tile, part in zip(tiles, pieces)]
+            end = _visible_tip(*figure, original, colours)
+            if end is not None:
+                tip = chin + (end-original)*(1-chin)/(1-original)
+        values = (chin, hem, _hair(chin, pieces, tip))
+        source = 'reference' if body else 'sheet'
+    return [round(float(x), 3) for x in values], source

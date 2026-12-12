@@ -130,6 +130,7 @@ def run(image, video, *, workspace=None, sheet=None, body=None, face=None, expre
         settings = root/'chat.json'
         saved = json.loads(settings.read_bytes()) if settings.is_file() else {}
         face_source = 'explicit' if face is not None else None
+        proportion_source = 'explicit' if proportions is not None else None
         if workspace is None and not saved and not sheet:
             previous = _previous_artwork(root.parent, image_id, body)
             if previous:
@@ -137,7 +138,8 @@ def run(image, video, *, workspace=None, sheet=None, body=None, face=None, expre
                 body = artwork['body']
                 if face is None and artwork['face']:
                     face, face_source = artwork['face'], 'reused'
-                proportions = proportions if proportions is not None else artwork['proportions']
+                if proportions is None:
+                    proportions, proportion_source = artwork['proportions'], 'reused'
                 expressions = expressions or paint
                 context['artworkFrom'] = str(folder)
         body = body or saved.get('body', 'humanoid')
@@ -172,8 +174,14 @@ def run(image, video, *, workspace=None, sheet=None, body=None, face=None, expre
             paint = next((entry for entry in doc['references'] if entry['id'] == saved.get('paint')
                           and entry.get('references') == [texture['id']]), None)
         context['expressions'] = str(root/paint['path']) if paint else None
-        if proportions is None and saved.get('sheet') == texture['id'] and saved.get('body', 'humanoid') == body:
+        if (proportion_source is None and saved.get('sheet') == texture['id']
+                and saved.get('body', 'humanoid') == body
+                and (saved.get('proportions') is not None or 'revision' in saved)):
+            # Completed projects written before automatic fitting may have
+            # used the old template defaults. Preserve their original rig.
             proportions = saved['proportions']
+            proportion_source = saved.get('proportionsFallback') or 'saved'
+        context.update(proportions=proportions, proportionsSource=proportion_source)
         prefs = dict(sheet=texture['id'], proportions=proportions, body=body, face=face,
                      paint=paint['id'] if paint else None)
         if not actor and not selection and not auto and len(tracks) > 1:
@@ -182,14 +190,17 @@ def run(image, video, *, workspace=None, sheet=None, body=None, face=None, expre
         mapping = json.loads(selection.read_bytes()) if selection else None
         if selection and not isinstance(mapping, dict):
             raise ValueError('Select the dancer using a source-frame to observation-index object')
-        receipt = render(root, result, context, proportions, actor, auto[1] if auto else mapping)
+        receipt = render(root, result, context, actor, auto[1] if auto else mapping)
         prefs['face'] = receipt['face']
+        prefs['proportions'] = receipt['proportions']
+        if receipt['proportionsSource'] in ('sheet', 'template'):
+            prefs['proportionsFallback'] = receipt['proportionsSource']
         project.write_json(settings, dict(**prefs, revision=receipt['revision'],
                            analysis=receipt['motion']['observationSha256'], actor=actor, selection=mapping is not None))
         return receipt
 
 
-def render(root, observations, context, proportions, actor, mapping):
+def render(root, observations, context, actor, mapping):
     from . import chat_review, face_landmarks, image_model, sheet_model
     from .vrm_reference_motion import build_motion
     from .vrm_fit_motion import fit_motion
@@ -201,10 +212,17 @@ def render(root, observations, context, proportions, actor, mapping):
         recipe, model = work/'parts.json', work/'outfit.vrm'
         raw, fitted = work/'dance.vrma', work/'fitted.vrma'
         compact = context['body'] == 'compact'
+        layout = sheet_model.cutouts(context['sheet'], 2 if compact else 4)
+        if context['proportionsSource'] is None:
+            from .sheet_proportions import estimate
+            values, source = estimate(context['image'], context['sheet'], layout, compact)
+            context.update(proportions=values, proportionsSource=source)
+        proportions = context['proportions'] or ()
         if compact:
-            parts = sheet_model.register_compact(context['sheet'], recipe, *(proportions or ()))
+            parts = sheet_model.register_compact(context['sheet'], recipe, *proportions, layout=layout)
         else:
-            parts = sheet_model.register(context['sheet'], recipe, **dict(zip(('chin','hem','hair'), proportions or ())))
+            parts = sheet_model.register(context['sheet'], recipe, layout=layout,
+                                         **dict(zip(('chin','hem','hair'), proportions)))
         if context['face'] is None:
             face = face_landmarks.locate(parts, compact)
             context = dict(context, face=face, faceSource='detected' if face else 'unresolved')
@@ -229,6 +247,8 @@ def render(root, observations, context, proportions, actor, mapping):
     checks = chat_review.inspect(library/'releases'/revision, video)
     if context['face'] is None:
         checks.update(needsReview=True, faceReview='Check for a visible face and supply --face if present')
+    if context['proportionsSource'] in ('sheet', 'template'):
+        checks.update(needsReview=True, proportionsReview='Check the standing shape and supply --proportions')
     receipt = dict(status='rendered', library=str(library), revision=revision, output=video, checks=checks,
                    recipe=str(destination/'parts.json'), fitSha256=fit['fitSha256'],
                    motion={k:v for k,v in motion.items() if k != 'output'}, **context)

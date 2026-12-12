@@ -10,9 +10,36 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/codex-anime
 from petgen import project
 from petgen.chat import _previous_artwork
 from petgen.face_landmarks import locate
+from petgen.sheet_proportions import _compact, _hair, _visible_tip
 
 
 class ChatArtworkTest(unittest.TestCase):
+    def test_short_hair_stays_on_the_head_and_long_hair_uses_visible_length(self):
+        head = np.ones((100, 95), bool)
+        self.assertEqual(_hair(.33, [head, head], None), .33)
+        long = np.ones((180, 90), bool)
+        self.assertAlmostEqual(_hair(.33, [head, long], None), .627)
+
+        # An isolated accessory below the tips has the same colour as the hair.
+        hair, outfit = (40, 132, 64), (250, 125, 80)
+        pixels = np.full((400, 200, 3), outfit, np.uint8)
+        pixels[:220, 30:60] = pixels[:220, 140:170] = hair
+        pixels[300:370, 80:120] = hair
+        colours = [None, np.array([hair]), np.array([outfit])]
+        solid = np.ones(pixels.shape[:2], bool)
+        end = _visible_tip(pixels, solid, .25, colours)
+        self.assertAlmostEqual(_hair(.33, [head, long], end), .55, delta=.02)
+        self.assertIsNone(_visible_tip(pixels, solid, .25, [None, colours[1], colours[1]]))
+
+    def test_compact_taper_is_not_a_gap_between_legs(self):
+        body = np.ones((200, 160), bool)
+        body[105:155, :60] = body[105:155, 100:] = False
+        limbs = [np.ones((80, 24), bool)]*4
+        pieces = [body[:155], body[:155], *limbs]
+        self.assertIsNone(_compact(body, pieces))
+        body[155:, 72:88] = False
+        self.assertAlmostEqual(_compact(body, pieces)[1], .775)
+
     def test_face_is_local_to_the_registered_surface_and_requires_a_lip(self):
         with TemporaryDirectory() as tmp:
             path = Path(tmp)/'sheet.png'
