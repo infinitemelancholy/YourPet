@@ -83,6 +83,26 @@ class ChatMotionTest(unittest.TestCase):
         no_contact = _support_track(np.zeros(31), feet, contacts * 0, np.full(30, 1/30))
         np.testing.assert_allclose(no_contact, 0)
 
+    def test_sole_turn_is_balanced_in_depth_and_sideways(self):
+        names = ['hips'] + [s+b for s in ('left','right') for b in ('UpperLeg','LowerLeg','Foot')]
+        rig = dict(joint_names=names,
+                   joint_rest=np.array([[0,0,0]] + [[x,y,0] for x in (.2,-.2) for y in (0.,.3,.6)]),
+                   foot_boxes=np.array([[[0.,.02,.06],[.04,.05,.12]]]*2))
+        count = 31
+        worlds = np.tile(np.eye(3), (count, len(names), 1, 1))
+        worlds[:,3] = Rotation.from_euler('y', np.linspace(0., 1., count)).as_matrix()
+        ankles = np.tile([[20., 100.], [-20., 80.]], (count, 1, 1))
+        contact = np.tile([1., 0.], (count, 1))
+        soles = _space_steps(worlds, rig, ankles, 100., contact, 1/30)
+        # Both ankles are stationary, but the long toe swings in an arc.
+        np.testing.assert_allclose(soles[:,0,1], .07)
+        xz = soles[:, :, ::2]
+        drift = np.ptp(xz[:,0], axis=0)
+        self.assertTrue(np.all(drift > .02))
+        root = _support_track(np.zeros((count,2)), xz, contact, np.full(count-1, 1/30),
+                              anchor=.32, damping=.065)
+        self.assertTrue(np.all(np.ptp(xz[:,0]+root, axis=0) < .5*drift))
+
     def test_projected_elbow_does_not_wind_around_shoulder(self):
         rig = dict(joint_parents=np.array([-1]), joint_names=['leftUpperArm'])
         angle = np.r_[np.zeros(4), np.linspace(0, 360, 6), np.full(4, 360.)]

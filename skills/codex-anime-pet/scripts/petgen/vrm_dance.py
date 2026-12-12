@@ -9,15 +9,20 @@ def _axis(axis, angle):
     return Rotation.from_euler(axis, angle).as_matrix()
 
 
-def _support_track(target, feet, contacts, seconds):
-    """Solve for horizontal hip travel, favouring a stationary planted foot."""
+def _support_track(target, feet, contacts, seconds, *, anchor=.19, damping=0.):
+    """Solve the horizontal axes together, favouring a stationary planted foot."""
     # Each difference adds a weighted two-point constraint to a tridiagonal system.
-    weight = np.minimum(contacts[1:], contacts[:-1]) * (.19 / seconds[:, None])**2
-    drag = np.sum(weight * np.diff(feet, axis=0), axis=1)
-    edge = weight.sum(axis=1)
+    weight = np.minimum(contacts[1:], contacts[:-1]) * (anchor / seconds[:, None])**2
+    drag = np.einsum('ns,ns...->n...', weight, np.diff(feet, axis=0))
+    # A small cost on root velocity lets a released foot swing without
+    # snapping the body back to the reference position in one exposure.
+    edge = weight.sum(axis=1) + (damping / seconds)**2
     diagonal = 1 + np.r_[edge, 0.] + np.r_[0., edge]
     bands = np.array([np.r_[0., -edge], diagonal, np.r_[-edge, 0.]])
-    return solve_banded((1, 1), bands, target + np.r_[drag, 0.] - np.r_[0., drag])
+    rhs = target.copy()
+    rhs[:-1] += drag
+    rhs[1:] -= drag
+    return solve_banded((1, 1), bands, rhs)
 
 
 def broad_foot_axes(world):
@@ -28,7 +33,7 @@ def broad_foot_axes(world):
 
 
 def _space_steps(worlds, rig, ankles, scale, contact, dt, *, toe_out=True):
-    """Keep adjacent shoes apart, passing in depth when the source actually crosses."""
+    """Separate adjacent shoes and return each ankle-to-sole offset in world axes."""
     from scipy.ndimage import label, maximum_filter1d
 
     names, rest = rig['joint_names'], rig['joint_rest']
@@ -42,7 +47,8 @@ def _space_steps(worlds, rig, ankles, scale, contact, dt, *, toe_out=True):
     if toe_out:
         axes = broad_foot_axes(axes.reshape(-1, 3, 3)).reshape(axes.shape)
     centres, radii = rig['foot_boxes'].transpose(1, 0, 2)
-    shoes = hips + legs + np.einsum('nsij,sj->nsi', axes, centres)
+    offsets = np.einsum('nsij,sj->nsi', axes, centres)
+    shoes = hips + legs + offsets
     gap = shoes[:, 0] - shoes[:, 1]
     # A corner of a turned shoe can project beyond the inscribed ellipsoid.
     # Project the entire local box along each world axis.
@@ -94,6 +100,9 @@ def _space_steps(worlds, rig, ankles, scale, contact, dt, *, toe_out=True):
     swing = Rotation.from_rotvec(turns.reshape(-1, 3)).as_matrix().reshape(len(legs), 2, 3, 3)
     worlds[:, upper] = swing @ worlds[:, upper]
     worlds[:, lower] = swing @ worlds[:, lower]
+    # The ankle orientation stays fixed during separation. Positive Y is
+    # down in the solver, so the bottom centre is one radius along local Y.
+    return offsets + axes[:, :, :, 1] * radii[:, 1, None]
 
 
 def articulate(rows, poses, rig, threshold, *, broad_feet=False):
@@ -106,9 +115,12 @@ def articulate(rows, poses, rig, threshold, *, broad_feet=False):
     def smooth(values, width=.056):
         return gaussian_filter1d(values, width/dt, axis=0, mode='nearest')
 
+    observed = {}
+
     def point(name):
-        valid = [i for i, row in enumerate(joints) if name in row and row[name]['score'] >= threshold]
-        if not valid:
+        observed[name] = np.array([name in row and row[name]['score'] >= threshold for row in joints])
+        valid = np.flatnonzero(observed[name])
+        if not valid.size:
             return None
         xy = np.column_stack([np.interp(times, times[valid], [joints[i][name][k] for i in valid])
                               for k in ('x', 'y')])
@@ -186,8 +198,9 @@ def articulate(rows, poses, rig, threshold, *, broad_feet=False):
             worlds[:,i] = worlds[:,i] @ _axis('x', ratio*bend)
     speed = np.linalg.norm(np.gradient(ankles, times, axis=0), axis=2)/scale
     contact = np.exp(-((floor[:,None]-ankles[:,:,1])/(.067*scale))**2-(speed/.53)**2)
-    if broad_feet and 'foot_boxes' in rig:
-        _space_steps(worlds, rig, ankles, scale, contact, dt)
+    measured = broad_feet and 'foot_boxes' in rig
+    if measured:
+        sole_offsets = _space_steps(worlds, rig, ankles, scale, contact, dt)
     # Preserve untracked descendants in their parent's local frame.
     positions = np.zeros((len(rows), len(names), 3))
     for i, parent in enumerate(parents):
@@ -202,7 +215,23 @@ def articulate(rows, poses, rig, threshold, *, broad_feet=False):
 
     foot = positions[:,feet]
     target = (hips[:,0]-smooth(ankles[:,:,0].mean(axis=1), .38)) * length/scale
+    sink = np.clip(length-foot[:,:,1].max(axis=1), -.08*length, .22*length)
+    if measured:
+        sole = foot + sole_offsets
+        clearance = sole[:,:,1].max(axis=1, keepdims=True) - sole[:,:,1]
+        # Interpolated ankle positions help reconstruct a pose but cannot
+        # establish support. Ease changes in confidence only at observed feet.
+        tracked = np.column_stack((observed['left_ankle'], observed['right_ankle']))
+        support = contact * np.exp(-(clearance/(.10*length))**2) * tracked
+        support = smooth(support) * tracked
+        # A frontal recording gives no absolute depth. Centre the depth
+        # correction on zero and limit it relative to this rig's leg length.
+        goal = np.column_stack((target, np.zeros_like(target)))
+        travel = _support_track(goal, sole[:,:,::2], support, np.diff(times),
+                                anchor=.32, damping=.065)
+        limit = length * np.array([.34, .115])
+        x, z = (limit * np.tanh(smooth(travel, .065)/limit)).T
+        return np.column_stack((x, smooth(sink,.039), z))
     travel = _support_track(target, foot[:,:,0], contact, np.diff(times))
     shift = .34*length*np.tanh(travel/(.34*length))
-    sink = np.clip(length-foot[:,:,1].max(axis=1), -.08*length, .22*length)
     return np.column_stack((smooth(shift,.036), smooth(sink,.039), np.zeros(len(rows))))
