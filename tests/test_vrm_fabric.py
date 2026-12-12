@@ -95,6 +95,52 @@ def test_a_flare_above_the_cuff_yields_to_the_forearm_without_changing_the_outli
     np.testing.assert_array_equal(delta[(abs(x-500)<50) | (y>610)], 0)
 
 
+def test_cutout_rim_keeps_sleeve_colours_separate_and_ignores_finger_gaps():
+    atlas = np.zeros((120, 80, 4), dtype=np.uint8)
+    atlas[:, :40] = (200, 50, 30, 255)
+    atlas[:, 40:] = (30, 50, 200, 255)
+    atlas[:, [0, -1], :3] = 0
+    atlas[92:, 38:42] = 0
+    part = dict(id='leftArm', crop=[0, 0, 80, 120], placement=[0, 0, 80, 120],
+                centerDepth=0, thickness=.07)
+    surface = volume(atlas, part, 1000)
+    rim = surface['triangles'][surface['face_material'] == 2]
+    assert len(rim) and surface['positions'][rim, 1].max() < 94
+    centres = surface['positions'][rim].mean(axis=1)
+    u, v = surface['side_uv'][rim].mean(axis=1).T
+    paint = surface['side_rgba']
+    rgb = paint[(v*len(paint)).astype(int), (u*paint.shape[1]).astype(int)]
+    assert rgb[centres[:, 0] < 40, 0].min() > 160
+    assert rgb[centres[:, 0] > 40, 2].min() > 160
+
+
+def test_head_side_uses_back_paint_without_moving_the_front_face():
+    sheet = np.full((120, 200, 4), 255, dtype=np.uint8)
+    part = dict(id='head', crop=[0, 0, 100, 120], placement=[0, 0, 100, 120],
+                rearCrop=[100, 0, 200, 120], centerDepth=0, thickness=.1)
+    head = volume(sheet, part, 1000)
+    x, y, z = head['positions'][head['triangles']].mean(axis=1).T
+    temple = (x < 4) & (abs(y-60) < 12) & (z > 0) & (z < 12)
+    face = (abs(x-50) < 20) & (abs(y-60) < 25) & (z > 0)
+    assert temple.any() and np.all(head['face_material'][temple] == 1)
+    assert face.any() and np.all(head['face_material'][face] == 0)
+
+
+def test_protruding_detail_keeps_its_paint_when_the_back_has_only_cloth():
+    atlas = np.zeros((110, 170, 4), dtype=np.uint8)
+    atlas[:, :60] = (50, 60, 70, 255)
+    atlas[45:65, 60:110] = (10, 50, 200, 255)
+    atlas[:, 110:] = 255
+    panel = dict(id='outfit', crop=[0, 0, 110, 110], rearCrop=[110, 0, 170, 110],
+                 placement=[470, 300, 110, 110], centerDepth=0, thickness=.06)
+    cloth = volume(atlas, panel, 1000)
+    x, _, z = cloth['positions'][cloth['triangles']].mean(axis=1).T
+    tip = x > 560
+    back = (abs(x-500) < 10) & (z < 0)
+    assert tip.any() and np.all(cloth['face_material'][tip] == 0)
+    assert back.any() and np.all(cloth['face_material'][back] == 1)
+
+
 def test_garment_and_lining_keep_independent_texels_after_packing():
     grid = [[[0, 0, 1], [1, 0, 0]], [[0, 1, 1], [1, 1, 0]]]
     atlas = np.arange(21 * 15 * 4, dtype=np.uint16).reshape(15, 21, 4)

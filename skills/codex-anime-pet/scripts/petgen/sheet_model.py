@@ -208,6 +208,66 @@ def register_compact(sheet, output, shoulder=.36, base=.82, reach=.28):
     return recipe
 
 
+def _wrap_rear(region, part, height, across, left, right, row):
+    """Carry the rear view around the sides of the head or garment."""
+    rear = region['back_rgba']
+    span = right-left
+    gap = np.minimum(across, 1-across)
+    # The front projection barely changes at the rim. Map the outer arc
+    # by depth and transition to the registered rear at the centre.
+    depth = (part['centerDepth']-region['positions'][:, 2]/height)/part['thickness']
+    side = .06 + .14*np.clip((depth+.18)/.57, 0, 1)
+    col = left + np.where(across > .5, side, 1-side)*span
+    solid = rear[row.round().astype(int), col.round().astype(int), 3] >= 128
+    wrap = (gap < .20) & (span > .19*rear.shape[1]) & solid
+    uv = region['back_uv']
+    blend = np.clip((.20-gap)/.08, 0, 1)
+    uv[wrap, 0] += blend[wrap]*((col[wrap]+.5)/rear.shape[1]-uv[wrap, 0])
+    triangles = region['triangles']
+    into_front = (depth[triangles].mean(axis=1) >= -.18) & (gap[triangles].max(axis=1) < .10)
+    region['face_material'][into_front & wrap[triangles].all(axis=1)] = 1
+
+
+def _shade_rim(region, tile, part, height):
+    """Sample the two sides of a cutout independently, using the paint just inside its outline."""
+    from scipy.ndimage import gaussian_filter1d, median_filter
+
+    h, w = tile.shape[:2]
+    solid = tile[:, :, 3] >= 128
+    count = solid.sum(axis=1)
+    rows = np.flatnonzero(count)
+    ranked = np.nonzero(solid)[1]
+    start = np.cumsum(count)-count
+    # Rank opaque samples only, skipping transparent gaps between fingers.
+    fractions = np.linspace(.045, .17, 13)
+    index = np.rint((count[rows, None]-1)*np.r_[fractions, 1-fractions]).astype(int)
+    x = ranked[start[rows, None]+index]
+    rgb = tile[rows[:, None], x, :3].reshape(len(rows), 2, -1, 3)
+    colour = np.median(rgb, axis=2)
+    colour = median_filter(colour, (max(3, (h//33) | 1), 1, 1))
+    colour = gaussian_filter1d(colour, .008*h, axis=0)
+    # Two narrow strips use depth for U, and the original row for V.
+    light = 1.-.08*np.sin(np.linspace(0, np.pi, 16))
+    chart = np.full((len(rows), 32, 4), 255, dtype=np.uint8)
+    chart[:, :, :3] = (colour[:, :, None, :]*light[:, None]).reshape(len(rows), 32, 3)
+    u, v = (region['uv']*(w,h)-.5).T
+    left = np.interp(v, rows, solid[rows].argmax(axis=1))
+    right = w-1-np.interp(v, rows, solid[rows, ::-1].argmax(axis=1))
+    t = (u-left)/np.maximum(1., right-left)
+    edge = np.minimum(t, 1-t)
+    tri = region['triangles']
+    # Preserve separate strands and fingers. Do not span two islands.
+    runs = np.count_nonzero(np.diff(np.pad(solid, ((0, 0), (1, 1))), axis=1), axis=1)
+    connected = runs[np.clip(np.rint(v).astype(int), 0, h-1)] == 2
+    outer = (edge[tri].mean(axis=1) < .04) & connected[tri].all(axis=1)
+    region['face_material'][outer] = 2
+    depth = (part['centerDepth']-region['positions'][:, 2]/height)/part['thickness']
+    column = np.where(t < .5, 0, 16)+np.clip(.5+depth*1.6, 0, 1)*15
+    row = np.interp(v, rows, np.arange(len(rows)))
+    region.update(side_uv=(np.column_stack((column, row))+.5)/(32, len(rows)),
+                  side_rgba=chart, classified_views=True)
+
+
 def volume(atlas, part, height, rest=None):
     from scipy.ndimage import distance_transform_edt
     from .image_volume import build_layer_volume, _normals
@@ -285,6 +345,15 @@ def volume(atlas, part, height, rest=None):
         col = right-across*(right-left)
         region['back_uv'] = (np.column_stack((col, row))+.5)/np.array(rear.shape[1::-1])
         region['back_rgba'] = rear
+        if part['id'] in ('head', 'outfit'):
+            _wrap_rear(region, part, height, across, left, right, row)
+        if part['id'] == 'outfit':
+            # A projecting detail (e.g. a tail) can be absent from the
+            # rear illustration. Retain its own paint around both sides.
+            attachment = extension[region['triangles']].mean(axis=1) > .2
+            region['face_material'][attachment] = 0
+    elif part['id'].endswith(('Arm', 'Leg')) or part['id'] == 'hair':
+        _shade_rim(region, tile, part, height)
     # Give rim vertices a UV inside their own opaque island. This also avoids
     # sampling through gaps between fingers or through holes in curls.
     for face in ('front','back'):
