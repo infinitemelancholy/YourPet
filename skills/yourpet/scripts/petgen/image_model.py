@@ -25,7 +25,7 @@ class BinaryModel:
         self.doc = dict(asset=dict(version='2.0', generator='Desktop Pet Generator'),
                         scene=0, scenes=[dict(nodes=[0])], nodes=[], meshes=[], skins=[], accessors=[],
                         bufferViews=[], materials=[], textures=[], images=[],
-                        samplers=[dict(magFilter=9729, minFilter=9729, wrapS=33071, wrapT=33071)])
+                        samplers=[dict(magFilter=9729, minFilter=9987, wrapS=33071, wrapT=33071)])
 
     def buffer_view(self, data, target=None):
         self.binary.extend(bytes(-len(self.binary) % 4))

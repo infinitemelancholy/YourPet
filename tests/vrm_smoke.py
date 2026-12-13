@@ -282,6 +282,7 @@ def run(root):
     video = pet('vrm-export', '--library', library, '--revision', release['revision'], '--outfit', 'test',
                 '--action', 'wave', '--output', output, '--size', '256', '256', '--fps', '12')
     assert video['frames'] == 12 and video['terminalSampleSeconds'] == 1., video
+    assert video['renderSize'] == [512, 512] and (video['width'], video['height']) == (256, 256)
     planes = subprocess.check_output(['ffmpeg', '-v', 'error', '-c:v', 'libvpx-vp9', '-i', output,
                                       '-vf', 'alphaextract', '-pix_fmt', 'gray', '-f', 'rawvideo', '-'])
     masks = np.frombuffer(planes, np.uint8).reshape(12, 256, 256) > 127

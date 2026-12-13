@@ -118,9 +118,9 @@ def _humanoid(image, solid, outfit):
     if not (.07 < source_chin < .47 and source_chin+.15 < hip < .73
             and hip < min(ankles) and .78 < max(ankles) < 1.04):
         return None
-    # Preserve a chibi head. For a full-height portrait, fit the rest of
-    # the outfit into the two remaining head lengths.
-    chin = source_chin if source_chin >= .24 else 1/3
+    # The default chibi figure is at most three heads tall. Keep larger
+    # illustrated heads and scale the garment and hair with the body.
+    chin = max(source_chin, 1/3)
     outfit = _width(outfit)
     if _band(outfit, .74, .9) > 1.15*_band(outfit, .15, .30):
         # A flared lower panel ends where the silhouette narrows to the legs.

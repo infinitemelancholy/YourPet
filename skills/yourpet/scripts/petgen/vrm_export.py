@@ -43,14 +43,23 @@ window.addEventListener('load', async () => {
         const frames = Math.max(2, Math.fround(nearest / config.fps) === duration
             ? nearest : Math.ceil(duration * config.fps));
         await send('plan', JSON.stringify({duration, frames}));
+        const stage = document.querySelector('#stage canvas');
+        const output = document.createElement('canvas');
+        output.width = config.width;
+        output.height = config.height;
+        const context = output.getContext('2d');
+        context.globalCompositeOperation = 'copy';
+        if (stage.width !== output.width * config.scale || stage.height !== output.height * config.scale)
+            throw Error('The renderer did not allocate the requested drawing buffer');
         for (let i = 0; i < frames; i++) {
             const previous = player.snapshot().time;
             const target = i === frames - 1 ? duration : i / config.fps;
-            if (i) player.step(Math.max(0, target - previous) + (i === frames - 1 ? 1e-10 : 0));
-            const png = player.capture();
-            const [encoding, payload] = png.split(',', 2);
-            if (encoding !== 'data:image/png;base64' || !payload) throw Error('The player could not capture PNG frame ' + i);
-            const image = Uint8Array.from(atob(payload), ascii => ascii.charCodeAt(0));
+            // Read the WebGL buffer in the same task that rendered it. Resolve
+            // the four samples in premultiplied alpha before encoding the PNG.
+            player.step(Math.max(0, target - previous) + (i === frames - 1 ? 1e-10 : 0));
+            context.drawImage(stage, 0, 0, output.width, output.height);
+            const image = await new Promise(resolve => output.toBlob(resolve, 'image/png'));
+            if (!image) throw Error('The player could not capture PNG frame ' + i);
             await send('frame/' + i, image);
         }
         const end = player.snapshot();
@@ -96,8 +105,10 @@ def export_video(library, revision, outfit, action, output, width=1920, height=1
     executable = _browser_path(None)
     filename = '/__pet_capture_' + secrets.token_hex(16)
     capture_route = filename + '/stream'
-    options = {'route': capture_route, 'action': action, 'fps': fps}
-    layout = (f'<style>html,body,#stage{{width:{width}px!important;height:{height}px!important;'
+    # Keep the backing store within a UHD frame budget, including portrait exports.
+    scale = 2 if max(width, height) <= 1920 and min(width, height) <= 1080 else 1
+    options = dict(route=capture_route, action=action, fps=fps, width=width, height=height, scale=scale)
+    layout = (f'<style>html,body,#stage{{width:{width*scale}px!important;height:{height*scale}px!important;'
               'margin:0!important;overflow:hidden!important}</style>')
     html = read_text(base / 'index.html').replace(
         '</body>', layout + _CAPTURE.replace('CONFIG', json.dumps(options).replace('<', '\\u003c')) + '</body>',
@@ -192,7 +203,7 @@ def export_video(library, revision, outfit, action, output, width=1920, height=1
         partial = Path(workspace) / 'capture.webm'
         encoding = [ffmpeg, '-v', 'error', '-nostdin', '-f', 'image2pipe', '-framerate', str(fps), '-i', '-',
                     '-filter_complex', ALPHA_VIDEO_FILTER,
-                    '-map', '[packed]', '-an', *VP9_OUTPUT, '-pix_fmt', 'yuva420p', '-crf', '18', native(frame_color),
+                    '-map', '[packed]', '-an', *VP9_OUTPUT, '-pix_fmt', 'yuva420p', '-crf', '13', native(frame_color),
                     '-map', '[plane]', '-an', *VP9_OUTPUT, *LOSSLESS_PLANE, native(frame_alpha)]
         encoder = subprocess.Popen(encoding, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                    stderr=errors, creationflags=hidden)
@@ -224,6 +235,7 @@ def export_video(library, revision, outfit, action, output, width=1920, height=1
                 raise RuntimeError('FFmpeg could not encode the VRM video: ' + errors.read().decode(errors='replace').strip())
             mux_lossless_alpha(ffmpeg, frame_color, frame_alpha, partial, frames=progress['frames'], hidden=hidden)
             result = dict(path=str(destination), action=action, outfit=outfit, width=width, height=height, fps=fps,
+                          renderSize=[width*scale, height*scale],
                           frames=progress['frames'], seconds=progress['frames'] / fps, alpha=True,
                           sourceDurationSeconds=progress['duration'], terminalSampleSeconds=progress['last'],
                           sha256=sha256(partial))

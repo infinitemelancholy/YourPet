@@ -203,11 +203,11 @@ clearance => {
     const wrist = end.clone().add(shoulder).applyMatrix4(inv)
     const goal = sourceWrist.clone().applyMatrix4(inv)
     const outward = Math.sign(origin.x)
-    // A folded forearm can reach the cheek without raising the elbow.
-    // Recover height beyond that reach, fading out across the face so
-    // the elbow can travel in front of the chin.
+    // A short shoulder-to-eye distance lets a folded forearm reach the
+    // brow. Start preserving the requested height halfway up the forearm.
+    // Fade across the face so the elbow can still pass under the chin.
     const sameSide = Math.min(1,Math.max(0,goal.x/origin.x))
-    const lift = sameSide*Math.min(1,Math.max(0,(goal.y-origin.y-lowerLength)/(.5*upperLength)))
+    const lift = sameSide*Math.min(1,Math.max(0,(goal.y-origin.y-.5*lowerLength)/(.5*upperLength)))
     if (bands) expandSleeve(side, outward)
     const forearm = wrist.clone().sub(elbow).normalize()
     const projectedNormal = v => point.clone().set(-v.y,v.x,0).normalize()

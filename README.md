@@ -7,6 +7,8 @@ Turn a character image and a short motion video into a **2.5D desktop companion 
 
 YourPet builds a rigged chibi character with a natural idle animation. One character can have multiple outfits and solo actions. The preview, desktop window and transparent **1920 × 1080, 60 fps** export use the same player.
 
+New humanoid projects default to roughly three heads tall. Larger illustrated heads keep their proportions. Clothing length and hair length follow the reference. The generator estimates hidden surfaces from the artwork, so compare the side views with the original design.
+
 [Quick start](#quick-start) · [Recording guide](#recording-guide) · [Command line](#command-line) · [Development](#development)
 
 ## Quick start
@@ -60,7 +62,7 @@ Codex prepares the character artwork, checks the subject and runs the generator.
 
 For an example of framing, see [Mónica signing Spanish Sign Language by WIKITONGUES](https://commons.wikimedia.org/wiki/File:WIKITONGUES-_M%C3%B3nica_signing_Spanish_Sign_Language.webm) ([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)). Open the 1920 × 1080 original and watch **00:04–00:08**. The camera holds both hands and the face in the same shot. This example illustrates visibility and timing. YourPet does not translate sign language.
 
-Keep the original frame rate. The exporter samples a 60 fps timeline. It cannot recover details hidden by blur, cuts or occlusion. Check short expressions, hand contact and fast turns against the source before installing a character.
+Keep the original frame rate. The exporter samples a 60 fps timeline. It renders the default frame at 3840 × 2160 and downsamples it to 1920 × 1080 with transparency. This smooths fine edges. It cannot recover details hidden by blur, cuts or occlusion. Check short expressions, hand contact and fast turns against the source before installing a character.
 
 ### What the player can reproduce
 

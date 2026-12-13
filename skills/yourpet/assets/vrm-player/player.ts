@@ -138,7 +138,10 @@ export class PetPlayer {
       lastCompletedActionId: null, lastCompletedTime: null, lastCompletedMotionSha256: null,
     }
     this.renderer.setClearColor(0x000000, 0)
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    // Small desktop windows benefit from extra samples on thin hair,
+    // lashes and cuffs. The fixed export clock owns its drawing size.
+    const density = fixedClock ? 1 : Math.min(2, window.devicePixelRatio)
+    this.renderer.setPixelRatio(!fixedClock && container.clientHeight <= 540 ? 2 : density)
     this.renderer.domElement.style.cssText = 'display:block;width:100%;height:100%'
     container.append(this.renderer.domElement)
     const key = new DirectionalLight(0xffffff, 2.5)

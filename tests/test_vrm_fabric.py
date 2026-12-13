@@ -116,6 +116,20 @@ def test_cutout_rim_keeps_sleeve_colours_separate_and_ignores_finger_gaps():
     assert rgb[centres[:, 0] > 40, 2].min() > 160
 
 
+def test_thin_hair_keeps_its_tip_without_extruding_a_wide_ribbon():
+    tile = np.zeros((180, 150, 4), dtype=np.uint8)
+    tile[50:170, 15:135] = (28, 58, 130, 255)
+    tile[4:55, 60:68] = (67, 86, 180, 255)
+    tile[9:22, 100:113] = (255, 0, 0, 255)
+    part = dict(id='hair', crop=[0, 0, 150, 180], placement=[0, 0, 150, 180],
+                centerDepth=0., thickness=.12)
+    mesh = volume(tile, part, 1000)
+    x, y, z = mesh['positions'].T
+    assert y.min() < 6 and x[y < 25].max() < 70
+    assert 0 < np.ptp(z[y < 25]) < .2*np.ptp(z)
+    assert len(mesh['face_material']) == len(mesh['triangles'])
+
+
 def test_head_side_uses_back_paint_without_moving_the_front_face():
     sheet = np.full((120, 200, 4), 255, dtype=np.uint8)
     part = dict(id='head', crop=[0, 0, 100, 120], placement=[0, 0, 100, 120],

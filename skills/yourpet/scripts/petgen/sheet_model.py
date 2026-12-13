@@ -197,11 +197,11 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None):
                         profile=[[0,.05,.65],[.32,0,1],[.7,-.045,.63],[1,-.048,.4]])
         if nape:
             strands['nape'] = nape
-            # The two solids meet around the temples. They must address
-            # the same point of the rear painting along that seam.
-            chart = dict(crop=rear_head, top=offset, height=hair_height*nape[1],
-                         center=[center, skull['centerDepth']*1000])
-            strands['crown'] = skull['crown'] = chart
+        # Continue the illustrated crown across the temple seam even if
+        # the hair hangs in one continuous sheet below the neck.
+        chart = dict(crop=rear_head, top=offset, height=hair_height*(nape[1] if nape else fraction),
+                     center=[center, skull['centerDepth']*1000])
+        strands['crown'] = skull['crown'] = chart
     recipe = dict(front=str(sheet), imageSize=list(mask.shape[::-1]), heightPixels=1000,
                   groundY=1000, joints=joints, parts=parts)
     write_json(output, recipe)
@@ -319,10 +319,15 @@ def _crown_uv(region, atlas, part):
         ix, iy = np.clip((region['uv']*mask.shape[::-1]).astype(int), 0, np.array(mask.shape[::-1])-1).T
         grid = np.arange(w)
         split = int((cx-part['placement'][0])*w/part['placement'][2])
-        halves = mask[None] & np.array([grid < split, grid >= split])[:, None, :]
-        group = (ix >= split).astype(int)
-        start = halves.argmax(axis=2)[group, iy]
-        end = w-1-halves[:, :, ::-1].argmax(axis=2)[group, iy]
+        # Work on the contiguous painted run of each vertex. A curl may
+        # cross the same row several times on the same side of the head.
+        from scipy.ndimage import distance_transform_edt
+        near = distance_transform_edt(~mask, return_distances=False, return_indices=True)
+        iy, ix = near[:, iy, ix]
+        start = np.maximum.accumulate(np.where(mask, -1, grid), axis=1)[iy, ix]+1
+        end = np.minimum.accumulate(np.where(mask, w, grid)[:, ::-1], axis=1)[iy, w-1-ix]-1
+        start = np.where(ix < split, start, np.maximum(split, start))
+        end = np.where(ix >= split, end, np.minimum(split-1, end))
         radius = np.maximum(1., (end-start+1)/2)
         mid = (start+end)*.5
         local = np.clip((u*w-.5-mid)/radius, -1, 1)
@@ -341,7 +346,10 @@ def _crown_uv(region, atlas, part):
         region['side_uv'] = np.column_stack((side, t))
         region['side_rgba'] = region['front_rgba']
         region['classified_views'] = True
-        outer = (np.abs(local[triangles].mean(axis=1)) > .55) & (v[triangles].mean(axis=1) > 1)
+        # Only reproject the steep sides. The front and back already carry
+        # the correct illustration, including small openings between locks.
+        outer = ((np.abs(local[triangles].mean(axis=1)) > .55) & (v[triangles].mean(axis=1) > 1)
+                 & (np.abs(region['normals'][triangles, 2]).mean(axis=1) < .48))
         region['face_material'][outer] = 2
 
 
@@ -392,13 +400,53 @@ def volume(atlas, part, height, rest=None):
     x0, y0, x1, y1 = part['crop']
     tile = atlas[y0:y1, x0:x1]
     x, y, w, h = part['placement']
+    # Budget triangles in model space. A skirt or a long lock can cover
+    # twice the height of an arm even if both fill an identical atlas cell.
+    samples = np.clip(max(w, h)*.32, 104., 156.)
     region = build_layer_volume(tile, part['centerDepth'], part['thickness'],
-                                sample_step=max(1.4, max(tile.shape[:2])/90),
+                                sample_step=max(1., max(tile.shape[:2])/samples),
                                 depth_profile=part.get('depthProfile'), back_rgba=tile)
+    # Each registered cell denotes one connected part. Thin ink bridges
+    # can vanish on the mesh grid and leave floating triangles in a turn.
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    triangles = region['triangles']
+    edges = coo_matrix((np.ones(triangles.size, dtype=bool),
+                       (triangles.ravel(), triangles[:, [1, 2, 0]].ravel())))
+    count, components = connected_components(edges, directed=False)
+    if count > 1:
+        main = components == np.bincount(components).argmax()
+        keep = main[triangles[:, 0]]
+        region['triangles'] = (np.cumsum(main)-1)[triangles[keep]]
+        region['face_material'] = region['face_material'][keep]
+        for key in ('positions', 'uv'):
+            region[key] = region[key][main]
     pos = region['positions']
     pos[:, 0] = x + w * (pos[:, 0]+.5) / tile.shape[1]
     pos[:, 1] = y + h * (pos[:, 1]+.5) / tile.shape[0]
     pos[:, 2] *= height / tile.shape[0]
+    if part['id'] in ('head', 'hair'):
+        # A thin tuft should have the depth of a strand. Using the radius
+        # of the entire skull extrudes stray hairs into ribbons in profile.
+        # Estimate local thickness with a series of inscribed discs.
+        from scipy.ndimage import gaussian_filter, map_coordinates
+        solid = tile[:, :, 3] >= 96
+        inside = distance_transform_edt(np.pad(solid, 1))[1:-1, 1:-1]
+        radius = inside.max()
+        fullness = np.zeros_like(inside)
+        for ratio in (.04, .09, .18, .30, .45):
+            reach = ratio*radius
+            gap = distance_transform_edt(inside < reach) - reach
+            fullness = np.maximum(fullness, ratio*np.clip(1.-gap/max(1., .32*reach), 0., 1.))
+        fullness = gaussian_filter(fullness, max(.8, radius*.026))
+        u, v = region['uv'].T
+        local = map_coordinates(fullness, (v*len(tile)-.5, u*tile.shape[1]-.5), order=1, mode='nearest')
+        centre = part['centerDepth']
+        if 'depthProfile' in part:
+            row, offset, _ = np.array(part['depthProfile']).T
+            centre += np.interp(v, row, offset)
+        factor = np.clip(np.sqrt(local/.40), .14, 1.)
+        pos[:, 2] = centre*height + (pos[:, 2]-centre*height)*factor
     if 'nape' in part:
         # Align the junction with the neck while preserving the painted
         # endpoints and the clearance behind the shoulders.
@@ -479,9 +527,14 @@ def volume(atlas, part, height, rest=None):
         _crown_uv(region, atlas, part)
     elif part['id'].endswith(('Arm', 'Leg')) or part['id'] == 'hair':
         _shade_rim(region, tile, part, height)
+    if part['id'] == 'head':
+        # Above the crown, the rear painting can depict a different
+        # ornament. Keep thin projecting details on their own paint.
+        fringe = (factor < .68) & (region['uv'][:, 1] < .35)
+        region['face_material'][fringe[region['triangles']].all(axis=1)] = 0
     # Give rim vertices a UV inside their own opaque island. This also avoids
     # sampling through gaps between fingers or through holes in curls.
-    charts = ('front', 'back', 'side') if 'nape' in part else ('front', 'back')
+    charts = ('front', 'back', 'side') if 'crown' in part and part['id'] == 'hair' else ('front', 'back')
     for face in charts:
         texture = region[face+'_rgba']
         size = np.array(texture.shape[1::-1])
