@@ -128,6 +128,42 @@ def test_head_side_uses_back_paint_without_moving_the_front_face():
     assert face.any() and np.all(head['face_material'][face] == 0)
 
 
+def test_side_of_each_lock_stays_on_its_own_paint_below_the_crown(tmp_path):
+    from PIL import Image
+
+    sheet = np.zeros((400, 800, 4), dtype=np.uint8)
+    for x in (100, 500, 700):
+        sheet[4:150, x-65:x+65] = 255
+    for x in (100, 300, 500, 700):
+        sheet[216:390, x-21:x+21] = 255
+    sheet[4:196, 248:352] = 255
+    path = tmp_path/'locks.png'
+
+    def fit():
+        Image.fromarray(sheet).save(path)
+        recipe = register(path, tmp_path/'parts.json', hair=.60)
+        return {p['id']: p for p in recipe['parts']}
+
+    sheet[84:89, 270:330] = 0
+    intact = fit()
+    assert intact['head']['rearCrop'][3] > 89 and 'nape' not in intact['hair']
+
+    sheet[84:196, 270:330] = 0
+    sheet[84:196, 248:270] = (230, 30, 20, 255)
+    sheet[84:196, 330:352] = (30, 20, 230, 255)
+    parts = fit()
+    assert parts['head']['rearCrop'][3] == 84
+    hair = volume(sheet, parts['hair'], 1000)
+    sides = hair['triangles'][hair['face_material'] == 2]
+    tips = sides[hair['positions'][sides, 1].min(axis=1) > 400]
+    x = hair['positions'][tips, 0].mean(axis=1)
+    assert (x < 500).any() and (x > 500).any()
+    pixels = hair['side_rgba']
+    u, v = (hair['side_uv'][tips] * pixels.shape[1::-1]).astype(int).transpose(2, 0, 1)
+    assert np.all(pixels[v[x < 500], u[x < 500]] == (230, 30, 20, 255))
+    assert np.all(pixels[v[x > 500], u[x > 500]] == (30, 20, 230, 255))
+
+
 def test_protruding_detail_keeps_its_paint_when_the_back_has_only_cloth():
     atlas = np.zeros((110, 170, 4), dtype=np.uint8)
     atlas[:, :60] = (50, 60, 70, 255)

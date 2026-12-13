@@ -93,6 +93,7 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None):
             part['depthProfile'] = profile
         part.update(extra)
         parts.append(part)
+        return part
 
     for i, (side, sign) in enumerate((('right', -1), ('left', 1))):
         leg = [side+bone for bone in ('UpperLeg', 'LowerLeg', 'Foot', 'Toes')]
@@ -137,17 +138,43 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None):
     hair_height = hair*1000 - offset
     long_hair = hair > chin
     rear_head = locks
+    nape = None
     if long_hair:
         fraction = min(1., (head_height-offset)/hair_height)
-        rear_head = [*locks[:3], locks[1]+round(span(locks)*fraction)]
+        cap = round(span(locks)*fraction)
+        # Below a braided crown, the two outer edges may enclose empty air.
+        # Find a sustained central opening with hair on both sides. A curl
+        # or a narrow hole inside the crown should not shorten the skull.
+        x, y, end, bottom = locks
+        back = mask[y:bottom, x:end]
+        crown_x, crown = section(locks, min(.4, .42*fraction))
+        lo, hi = round(crown_x-.07*crown), round(crown_x+.07*crown)+1
+        split = ((back[:, lo:hi].mean(axis=1) < .5)
+                 & (back[:, :lo].sum(axis=1) > .08*crown)
+                 & (back[:, hi:].sum(axis=1) > .08*crown))
+        runs = np.flatnonzero(np.diff(np.r_[False, split, False])).reshape(-1, 2)
+        for first, last in runs:
+            if .42*cap < first < cap and last-first > .12*cap:
+                cap = int(first)
+                nape = [cap/span(locks), max(cap/span(locks), .86*fraction)]
+                break
+        rear_head = [*locks[:3], y+cap]
     sx = face/face_width
-    solid('head', head, ['head'], center-head_x*sx, 0., (head[2]-head[0])*sx, head_height,
-          18., face*(.76 if long_hair else .85), back=rear_head)
+    skull = solid('head', head, ['head'], center-head_x*sx, 0., (head[2]-head[0])*sx, head_height,
+                  18., face*(.76 if long_hair else .85), back=rear_head)
     if long_hair:
-        crown_x, crown = section(locks, min(.49, chin*.55/hair))
+        crown_x, crown = section(locks, .55*nape[0] if nape else min(.49, chin*.55/hair))
         sx = min(face*1.08/crown, face*2.30/(locks[2]-locks[0]))
-        solid('hair', locks, ['head'], center-crown_x*sx, offset, (locks[2]-locks[0])*sx, hair_height,
-              -face*.23, face*.48, profile=[[0,.05,.65],[.32,0,1],[.7,-.045,.63],[1,-.048,.4]])
+        strands = solid('hair', locks, ['head'], center-crown_x*sx, offset, (locks[2]-locks[0])*sx,
+                        hair_height, -face*.23, face*.48,
+                        profile=[[0,.05,.65],[.32,0,1],[.7,-.045,.63],[1,-.048,.4]])
+        if nape:
+            strands['nape'] = nape
+            # The two solids meet around the temples. They must address
+            # the same point of the rear painting along that seam.
+            chart = dict(crop=rear_head, top=offset, height=hair_height*nape[1],
+                         center=[center, skull['centerDepth']*1000])
+            strands['crown'] = skull['crown'] = chart
     recipe = dict(front=str(sheet), imageSize=list(mask.shape[::-1]), heightPixels=1000,
                   groundY=1000, joints=joints, parts=parts)
     write_json(output, recipe)
@@ -228,6 +255,69 @@ def _wrap_rear(region, part, height, across, left, right, row):
     region['face_material'][into_front & wrap[triangles].all(axis=1)] = 1
 
 
+def _crown_uv(region, atlas, part):
+    """Wrap the connected crown around both solids in the same coordinates."""
+    from scipy.ndimage import gaussian_filter1d
+
+    chart = part['crown']
+    x, y, end, bottom = chart['crop']
+    paint = atlas[y:bottom, x:end]
+    h, w = paint.shape[:2]
+    ink = paint[:, :, 3] >= 128
+    rows = np.flatnonzero(ink.any(axis=1))
+    px, py, pz = region['positions'].T
+    cx, cz = chart['center']
+    angle = np.arctan2(px-cx, cz-pz)
+    # At grazing angles the front projection collapses entire curls
+    # onto a few texels. Use longitude along the skull instead.
+    across = .5 + np.clip(.21*angle+.055*np.tanh(1.7*angle), -.45, .45)
+    v = (py-chart['top'])/chart['height']
+    if part['id'] == 'head':
+        # The ties at the junction belong to the hanging locks.
+        taper = np.clip((v-.62)/.34, 0., 1.)
+        across += (.5-across)*.54*taper*taper*(3-2*taper)
+        v += taper*(.94*region['uv'][:, 1]-v)
+    row = np.clip(v*h-.5, 0, .95*(h-1))
+    edges = np.column_stack((ink[rows].argmax(axis=1), w-1-ink[rows, ::-1].argmax(axis=1)))
+    left, right = (np.interp(row, rows, col) for col in gaussian_filter1d(
+        edges.astype(float), .025*w, axis=0).T)
+    uv = np.column_stack(((left+across*(right-left)+.5)/w, (row+.5)/region['back_rgba'].shape[0]))
+    if part['id'] == 'head':
+        region['back_uv'] = uv
+    else:
+        # Follow each side of the parting independently. Using the full
+        # row across both locks would paint the gap onto their sides.
+        mask = region['front_rgba'][:, :, 3] >= 128
+        u, t = region['uv'].T
+        ix, iy = np.clip((region['uv']*mask.shape[::-1]).astype(int), 0, np.array(mask.shape[::-1])-1).T
+        grid = np.arange(w)
+        split = int((cx-part['placement'][0])*w/part['placement'][2])
+        halves = mask[None] & np.array([grid < split, grid >= split])[:, None, :]
+        group = (ix >= split).astype(int)
+        start = halves.argmax(axis=2)[group, iy]
+        end = w-1-halves[:, :, ::-1].argmax(axis=2)[group, iy]
+        radius = np.maximum(1., (end-start+1)/2)
+        mid = (start+end)*.5
+        local = np.clip((u*w-.5-mid)/radius, -1, 1)
+        blend = np.clip((v-.65)/.32, 0, 1)
+        region['back_uv'] = uv + blend[:, None]*(region['uv']-uv)
+        triangles = region['triangles']
+        crown = (blend[triangles].max(axis=1) < 1) & (pz[triangles].mean(axis=1) < cz)
+        region['face_material'][crown] = 1
+        # The two faces share their rim. In profile use depth across
+        # each lock, keeping a narrow ink outline off the broad side.
+        _, pair = np.unique(region['uv'], axis=0, return_inverse=True)
+        pair = pair.ravel()
+        depth = pz-(np.bincount(pair, pz)/np.bincount(pair))[pair]
+        scale = part['placement'][2]/w
+        side = (mid+np.clip(depth/scale, -.7*radius, .7*radius)+.5)/w
+        region['side_uv'] = np.column_stack((side, t))
+        region['side_rgba'] = region['front_rgba']
+        region['classified_views'] = True
+        outer = (np.abs(local[triangles].mean(axis=1)) > .55) & (v[triangles].mean(axis=1) > 1)
+        region['face_material'][outer] = 2
+
+
 def _shade_rim(region, tile, part, height):
     """Sample the two sides of a cutout independently, using the paint just inside its outline."""
     from scipy.ndimage import gaussian_filter1d, median_filter
@@ -282,6 +372,12 @@ def volume(atlas, part, height, rest=None):
     pos[:, 0] = x + w * (pos[:, 0]+.5) / tile.shape[1]
     pos[:, 1] = y + h * (pos[:, 1]+.5) / tile.shape[0]
     pos[:, 2] *= height / tile.shape[0]
+    if 'nape' in part:
+        # Align the junction with the neck while preserving the painted
+        # endpoints and the clearance behind the shoulders.
+        source, target = part['nape']
+        v = region['uv'][:, 1]
+        pos[:, 1] = y + h*np.interp(v, [0, source, 1], [0, target, 1])
     if part['id'] == 'body':
         # Each horizontal cross-section is an ellipse. Depth grows with
         # the visible width of the head, shoulders and belly independently.
@@ -352,11 +448,14 @@ def volume(atlas, part, height, rest=None):
             # rear illustration. Retain its own paint around both sides.
             attachment = extension[region['triangles']].mean(axis=1) > .2
             region['face_material'][attachment] = 0
+    if 'crown' in part:
+        _crown_uv(region, atlas, part)
     elif part['id'].endswith(('Arm', 'Leg')) or part['id'] == 'hair':
         _shade_rim(region, tile, part, height)
     # Give rim vertices a UV inside their own opaque island. This also avoids
     # sampling through gaps between fingers or through holes in curls.
-    for face in ('front','back'):
+    charts = ('front', 'back', 'side') if 'nape' in part else ('front', 'back')
+    for face in charts:
         texture = region[face+'_rgba']
         size = np.array(texture.shape[1::-1])
         uv = region.get(face+'_uv', region['uv']).copy()
