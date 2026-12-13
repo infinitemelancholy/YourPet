@@ -11,6 +11,12 @@ uniform vec3 petRadii;
 uniform vec4 petMood; // smile, mouth opening, surprise, brow lift
 uniform vec2 petLids;
 uniform vec2 petGaze;
+uniform vec2 petBrow;
+uniform vec2 petSquint;
+uniform vec2 petCorners;
+uniform sampler2D petSocket;
+uniform bool petFitted;
+uniform vec4 petTension; // upper lip, lateral stretch, pressure, rounding
 uniform bool petCompact;
 
 float softEdge(float distanceToEdge, float aa) {
@@ -27,7 +33,11 @@ vec3 petExpression(vec3 base, vec2 tex) {
   vec2 m = axis*(pos-petMouth)/petRadii.x;
   float aa = clamp(0.60*fwidth(p.y), 0.018, 0.16);
   float smile = petMood.x, joy = petMood.y, surprise = petMood.z;
-  float shut = eye.x < petEyes.z ? petLids.x : petLids.y;
+  bool first = eye.x < petEyes.z;
+  float shut = first ? petLids.x : petLids.y;
+  float squint = first ? petSquint.x : petSquint.y;
+  float brow = first ? petBrow.x : petBrow.y;
+  float outer = first ? -p.x : p.x;
   vec3 ink = vec3(.053,.016,.024);
   vec3 skin = texture2D(map,(petMouth+vec2(0.,-.48*petRadii.y))/size).rgb;
   if (petCompact) {
@@ -35,68 +45,103 @@ vec3 petExpression(vec3 base, vec2 tex) {
     float inner = eye.x-outward*1.27*petRadii.x;
     skin = texture2D(map,vec2(inner,pos.y)/size).rgb*(.954-.05*outward*p.x);
   }
-  float flush = (smile*.29+joy*.20+surprise*.14)*(petCompact?.40:1.);
+  // Move the painted eyebrow in its socket. Drawing a second stroke
+  // above a closed lid leaves two eyebrows on illustrated characters.
+  if (!petCompact && abs(brow)>.001 && p.y< -1.22 && p.y> -2.7) {
+    float band = smoothstep(-2.65,-2.06,p.y)*(1.-smoothstep(-1.63,-1.22,p.y));
+    float shift = brow*band*(1.-smoothstep(.51,.96,abs(p.x)))*(.14-.085*outer);
+    base = texture2D(map,tex+vec2(0.,shift*petRadii.y/size.y)).rgb;
+  }
+  float flush = (smile*.23+joy*.10+surprise*.09)*(petCompact?.40:1.);
   float blush = length((p-vec2(sign(eye.x-petMouth.x)*.15,1.22))*vec2(.94,1.75));
   base = mix(base, vec3(1.,.25,.26), flush*(1.-smoothstep(.0,1.05,blush)));
-  if (length(p)<1.55) {
+  if (length(p)<1.68) {
     // Small saccades stay within the iris. Keep the existing catchlights.
     float iris = 1.-smoothstep(.28,.76,length(p));
     vec2 local = (pos-eye)*(1.-surprise*.115*iris)-petGaze*iris*petRadii.xy;
     base = mix(base, texture2D(map, (eye+local)/size).rgb, iris);
-    float arc = mix(.22-.29*p.x*p.x, -.21+.64*p.x*p.x, smile);
-    float lid = mix(-1.22,arc,shut);
-    float lower = mix(1.18,arc,shut);
-    float mask = 1.-smoothstep(.96,1.29,length(p*vec2(.94,1.)));
-    float covered = max(softEdge(p.y-lid,aa),softEdge(lower-p.y,aa));
-    vec3 shade = skin*(1.-.046*smoothstep(-1.,.0,p.y));
-    base = mix(base, shade, mask*covered*smoothstep(.0,.26,shut));
-    float width = max(.023,.108-.096*p.x*p.x);
-    float lash = softEdge(abs(p.y-lid)-width,aa)*softEdge(abs(p.x)-.88,aa);
-    if (!petCompact) {
-      float outer = sign(eye.x-petMouth.x)*p.x;
-      float wing = softEdge(abs(p.y-lid+.075)-.043,aa)*softEdge(abs(outer-.76)-.087,aa);
-      lash = max(lash,wing);
-      float brow = softEdge(abs(p.y+.86+.14*petMood.w-.32*p.x*p.x)-.042,aa)*
-                   softEdge(abs(p.x)-.47,aa);
-      base = mix(base,ink,.39*brow*shut);
+    float xx = min(1.,p.x*p.x);
+    // The left half is skin reconstructed around the socket. Its alpha
+    // excludes the fringe and frames. The right half encodes the two rims.
+    vec4 socket = vec4(skin,1.-smoothstep(.95,1.20,length(p*vec2(.93,p.y>0. ? .86 : 1.))));
+    float upper = -1.04+.65*xx-.08*outer;
+    float bottom = 1.05-.65*xx;
+    float weight = .20;
+    if (petFitted) {
+      socket = texture2D(petSocket,tex*vec2(.5,1.));
+      socket.rgb = sRGBTransferEOTF(socket).rgb;
+      vec3 shape = texture2D(petSocket,tex*vec2(.5,1.)+vec2(.5,0.)).rgb;
+      upper = (shape.r-.5)*3.;
+      bottom = (shape.g-.5)*3.;
+      weight = shape.b;
     }
-    base = mix(base,ink,lash*smoothstep(.15,.50,shut));
+    float joyLine = smoothstep(.14,.91,smile);
+    float arc = mix(.26-.55*xx,-.145+.72*xx,joyLine)-.087*outer;
+    float meeting = arc + .064*(upper+bottom-.10);
+    float lid = mix(mix(-.96+1.14*xx,upper,.30),meeting,shut);
+    float lower = mix(mix(1.02-1.28*xx,bottom,.24)-.18*max(0.,squint),meeting,shut*shut);
+    float span = max(0.,.80-xx);
+    lid -= .145*span*sin(shut*3.14159);
+    lower -= .12*span*sin(shut*3.14159);
+    float corner = smoothstep(.78,.97,abs(p.x))*smoothstep(.07,.53,shut);
+    float covered = max(max(softEdge(p.y-lid,aa),softEdge(lower-p.y,aa)),smoothstep(.90,.998,shut));
+    float taper = 1.-smoothstep(.47,.94,abs(p.x));
+    // Soft shadow below the brow and along the moving edge of the lid.
+    float fold = exp(-10.*pow(abs(p.y-lid+.19),2.))*taper;
+    float cheek = smoothstep(.08,.87,p.y);
+    vec3 shade = socket.rgb*(1.-vec3(.06,.18,.19)*fold-.025*smoothstep(.12,.90,-p.y));
+    shade = mix(shade,vec3(1.,.28,.24),(.047+.085*smile)*cheek);
+    float width = (.061+.093*weight+.054*outer)*taper;
+    float line = softEdge(abs(p.y-lid)-width,aa)*taper;
+    if (!petCompact) {
+      float wing = softEdge(abs(p.y-lid+.86*(outer-.56))-.072,aa)*softEdge(abs(outer-.68)-.14,aa);
+      float tip = softEdge(abs(p.y-lid+.89*(outer-.64))-.05,aa)*softEdge(abs(outer-.76)-.12,aa);
+      line = max(line,max(wing,tip)*(1.-smoothstep(.60,.90,outer)));
+    }
+    float close = smoothstep(.0,.18,shut);
+    base = mix(base,shade,smoothstep(.035,.88,socket.a)*max(covered,corner)*close);
+    base = mix(base,ink,line*close*smoothstep(.04,.49,socket.a));
     float gleam = softEdge(length(p-vec2(-.14,-.16))-.125,aa);
     base = mix(base,vec3(1.),gleam*(1.-shut)*max(.58*smile,surprise));
   }
 
-  float mood = max(max(smile,surprise),joy);
+  float mood = max(max(max(smile,surprise),joy),max(max(petTension.x,petTension.w),length(petCorners)));
   if (mood>.001 && length(m)<max(1.65,petRadii.z/petRadii.x+.36)) {
     float rest = petRadii.z/petRadii.x;
-    float halfWidth = mix(rest,max(.58,rest*.83),smile);
-    halfWidth = mix(halfWidth,min(halfWidth,.52),joy*(1.-smile));
-    halfWidth = mix(halfWidth, max(.20,rest*.28), surprise);
+    float halfWidth = mix(min(.68,rest),max(.58,min(.83,rest*.95)),smile);
+    halfWidth += .24*petTension.y;
+    float roundLip = max(petTension.w, surprise);
+    halfWidth = mix(halfWidth, max(.21,rest*.28), roundLip);
     float x = m.x / halfWidth;
     float curve = max(0.,1.-x*x);
-    float gap = (.06*smile+.52*joy+.46*surprise)*mix(1.,.74,smoothstep(.85,1.4,rest));
-    float lip = mix((curve-.73)*.19*smile, .05, surprise);
-    float mid = lip+gap*.35*curve*(1.-surprise);
-    float thickness = .041+gap*.57*mix(pow(curve,.79),sqrt(curve),surprise);
+    float corner = mix(petCorners.x,petCorners.y,smoothstep(-.56,.56,x));
+    float gap = (.67*joy+.27*surprise)*(1.-.67*petTension.z);
+    float lip = mix((curve-.68)*.22*corner, .025, roundLip);
+    float mid = lip+gap*.22*curve*(1.-surprise);
+    float thickness = .03+gap*.55*mix(pow(curve,.65),sqrt(curve),roundLip);
     float edge = max(abs(m.y-mid)-thickness,abs(m.x)-halfWidth);
-    vec3 mouthSkin = texture2D(map,(petMouth+vec2(0.,.33*petRadii.y))/size).rgb;
+    vec3 mouthSkin = skin;
     float sourceLip = -.13*min(1.,pow(abs(m.x)/rest,2.));
-    float clean = softEdge(abs(m.x)-max(.42,rest+.04),aa*1.8)*
-                  softEdge(abs(m.y-sourceLip)-.15,aa*2.);
+    float clean = softEdge(abs(m.x)-max(.47,rest+.10),aa*2.4)*
+                  softEdge(abs(m.y-.05-.7*sourceLip)-.40,aa*1.65);
     if (petCompact) {
       clean = softEdge(abs(m.x)-rest,aa*3.)*softEdge(abs(m.y-sourceLip)-.22,aa*3.);
       mouthSkin = mix(texture2D(map,vec2(pos.x,petMouth.y-.47*petRadii.y)/size).rgb,
                       texture2D(map,vec2(pos.x,petMouth.y+.39*petRadii.y)/size).rgb,
                       smoothstep(-.26,.2,m.y));
     } else if (rest>1.) {
-      clean *= smoothstep(.2,.85,joy+surprise);
-      clean *= softEdge(abs(m.x)-rest*.91,.13);
+      // Dark moustaches and a beard can overestimate the lip span.
+      clean *= softEdge(abs(m.x)-1.01,.19)*softEdge(abs(m.y+.02*m.x*m.x)-.14,.06);
+      mouthSkin = texture2D(map,vec2(pos.x,petMouth.y+.26*petRadii.y)/size).rgb;
     }
     vec3 colour = mix(base,mouthSkin,clean);
     vec3 interior = mix(vec3(.22,.026,.043),vec3(.98,.26,.27),
                        softEdge(length((m-vec2(.0,mid+gap*.65))*vec2(.69,1.))-gap*.44,aa));
+    float teeth = smoothstep(.18,.66,petTension.x)*smoothstep(.07,.19,gap);
+    interior = mix(interior,vec3(1.,.89,.82),teeth*softEdge(m.y-mid-.016,aa));
     vec3 lips = mix(ink,interior,softEdge(edge+.075,aa)*smoothstep(.09,.36,gap));
     colour = mix(colour,lips,softEdge(edge,aa*.76));
-    base = mix(base,colour,smoothstep(.0,.53,mood));
+    base = mix(base,colour,smoothstep(.0,.29,mood));
   }
   return base;
 }
@@ -182,7 +227,7 @@ export function blinkAt(time: number): number {
     pulse(t, 13.29, 13.5, .094), pulse(t, 17.68, 17.99, .13))
 }
 
-export async function bindFace(vrm: VRM, points: number[], paint?: ArrayBuffer) {
+export async function bindFace(vrm: VRM, points: number[], paint?: ArrayBuffer, socket?: Texture) {
   const tile = new Vector2()
   const portrait = paint && new Texture(await createImageBitmap(new Blob([paint], { type: 'image/png' })))
   if (portrait) {
@@ -193,11 +238,21 @@ export async function bindFace(vrm: VRM, points: number[], paint?: ArrayBuffer) 
   const mood = new Vector4(0, 0, 0, 0)
   const lids = new Vector2()
   const gaze = new Vector2()
-  let attached = false
+  const brow = new Vector2()
+  const squint = new Vector2()
+  const corners = new Vector2()
+  const tension = new Vector4()
+  const attached = new Set<ShaderMaterial>()
+  const lidTargets: ((value: Vector2) => void)[] = []
   vrm.scene.traverse(object => {
     if (!(object instanceof Mesh)) return
+    for (const [index,name] of ['lidRight','lidLeft'].entries()) {
+      const target = object.morphTargetDictionary?.[name]
+      const weights = object.morphTargetInfluences
+      if (target !== undefined && weights) lidTargets.push(value => { weights[target] = value.getComponent(index) })
+    }
     for (const mat of [object.material].flat()) {
-      if (!(mat instanceof ShaderMaterial) || !['head front', 'body front'].includes(mat.name)) continue
+      if (!(mat instanceof ShaderMaterial) || attached.has(mat) || !['head front', 'body front'].includes(mat.name)) continue
       const compact = mat.name === 'body front'
       const key = mat.customProgramCacheKey.bind(mat)
       mat.customProgramCacheKey = () => key() + (portrait ? ':pet-portrait' : ':pet-face')
@@ -210,6 +265,9 @@ export async function bindFace(vrm: VRM, points: number[], paint?: ArrayBuffer) 
           petRadii: { value: new Vector3().fromArray(points, 6) },
           petTile: { value: tile }, petPaint: { value: portrait },
           petMood: { value: mood }, petLids: { value: lids }, petGaze: { value: gaze }, petCompact: { value: compact },
+          petBrow: { value: brow }, petSquint: { value: squint }, petCorners: { value: corners },
+          petTension: { value: tension },
+          petSocket: { value: socket }, petFitted: { value: !!socket },
         })
         // The generator uses the same texture for lit and shaded MToon paint.
         shader.fragmentShader = shader.fragmentShader
@@ -218,17 +276,18 @@ export async function bindFace(vrm: VRM, points: number[], paint?: ArrayBuffer) 
                    '$&\n    sampledDiffuseColor.rgb = petExpression(sampledDiffuseColor.rgb, mapUv);')
           .replace('texture2D( shadeMultiplyTexture, shadeMultiplyTextureUv ).rgb;', 'sampledDiffuseColor.rgb;')
       }
-      attached = true
+      attached.add(mat)
     }
   })
-  if (!attached) throw new Error('No generated front face material for these landmarks')
+  if (!attached.size) throw new Error('No generated front face material for these landmarks')
   const signals = new Map<string, (time: number) => number>()
   function setMotion(motion?: VRMAnimation) {
     signals.clear()
-    motion?.expressionTracks.preset.forEach((track, name) => {
+    if (!motion) return
+    for (const [name, track] of [...motion.expressionTracks.preset, ...motion.expressionTracks.custom]) {
       const curve = track.InterpolantFactoryMethodLinear()
       signals.set(name, time => curve.evaluate(time)[0])
-    })
+    }
   }
   function update(time: number, dancing: boolean, touch: number) {
     const t = time % 13
@@ -244,6 +303,17 @@ export async function bindFace(vrm: VRM, points: number[], paint?: ArrayBuffer) 
       tracked ? value('blink') : blinkAt(time) * (1 - surprise))
     // Texture coordinates start at viewer left, the performer's anatomical right.
     lids.set(Math.max(shut, value('blinkRight')), Math.max(shut, value('blinkLeft')))
+    for (const drive of lidTargets) drive(lids)
+    const pair = (name: string) => .5*(value(name+'Right')+value(name+'Left'))
+    for (const [i,side] of ['Right','Left'].entries()) {
+      const raise = .52*value('browInnerUp')+.6*value('browOuterUp'+side)-value('browDown'+side)
+      brow.setComponent(i, tracked ? raise : .52*lift)
+      squint.setComponent(i, value('eyeSquint'+side)-value('eyeWide'+side))
+      corners.setComponent(i, tracked && signals.has('mouthSmile'+side)
+        ? Math.max(reaction,value('mouthSmile'+side))-value('mouthFrown'+side) : smile)
+    }
+    tension.set(pair('mouthUpperUp'),pair('mouthStretch'),pair('mouthPress'),
+      Math.max(value('mouthPucker'),value('mouthFunnel')))
     if (tracked) {
       gaze.set(.22 * (value('lookLeft') - value('lookRight')), .17 * (value('lookDown') - value('lookUp')))
     } else {
@@ -257,6 +327,7 @@ export async function bindFace(vrm: VRM, points: number[], paint?: ArrayBuffer) 
     }
   }
   return { update, setMotion, dispose() {
+    socket?.dispose()
     portrait?.dispose()
     portrait?.image.close()
   } }

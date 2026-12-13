@@ -9,7 +9,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'skills/yourpet/scripts'))
 from petgen.image_hand import build_hand, bind_fingers, finger_joints
-from petgen.vrm_gestures import EXPRESSIONS, apply_gestures
+from petgen.vrm_gestures import DETAILS, EXPRESSIONS, PRESETS, _expression, apply_gestures
 from petgen.vrm_reference_motion import _write_vrma
 
 
@@ -37,6 +37,7 @@ class GestureTest(unittest.TestCase):
                     jawOpen=.3, lipGap=.34, mouthSmileLeft=.7, mouthSmileRight=.6, browInnerUp=.15,
                     eyeLookInLeft=0., eyeLookInRight=0., eyeLookOutLeft=0., eyeLookOutRight=0.,
                     eyeLookUpLeft=0., eyeLookUpRight=0., eyeLookDownLeft=0., eyeLookDownRight=0.)
+        face = {**dict.fromkeys(DETAILS, 0.), **face, 'browDownLeft': .75}
         points = [dict(name=key, x=x, y=y, score=.95) for key, x, y in
                   [('left_eye',105,60), ('right_eye',65,50)]]
         rows = [dict(ptsMs=40*i, observations=[dict(joints=points)],
@@ -49,6 +50,7 @@ class GestureTest(unittest.TestCase):
         self.assertEqual(counts['left3D'], len(rows))
         self.assertTrue(np.all(curves[:, EXPRESSIONS.index('blinkLeft')] > .99))
         self.assertEqual(curves[:, EXPRESSIONS.index('blinkRight')].max(), 0.)
+        self.assertLess(_expression(dict(face,eyeDetail=.10))[0],.2)
         self.assertGreater(poses[0, 1, 1, 0], .2)
         self.assertGreater(poses[0, 3, 2, 2], .8)
         self.assertLess(poses[-1, 3, 2, 2], -.8)
@@ -61,11 +63,13 @@ class GestureTest(unittest.TestCase):
             size = struct.unpack_from('<I', data, 12)[0]
             doc = json.loads(data[20:20+size])
             preset = doc['extensions']['VRMC_vrm_animation']['expressions']['preset']
-            self.assertEqual(set(preset), set(EXPRESSIONS))
+            self.assertEqual(set(preset), set(PRESETS))
+            custom = doc['extensions']['VRMC_vrm_animation']['expressions']['custom']
+            self.assertEqual(set(custom), set(DETAILS))
             animation = doc['animations'][0]
             self.assertEqual(len({s['input'] for s in animation['samplers']}), 1)
-            for name, expected in [('blinkLeft',1.), ('blinkRight',0.)]:
-                node = preset[name]['node']
+            for name, expected in [('blinkLeft',1.), ('blinkRight',0.), ('browDownLeft',.75), ('browDownRight',0.)]:
+                node = (preset | custom)[name]['node']
                 target = next(c for c in animation['channels'] if c['target']['node']==node)
                 self.assertEqual(target['target']['path'], 'translation')
                 accessor = doc['accessors'][animation['samplers'][target['sampler']]['output']]

@@ -165,6 +165,11 @@ def run(image, video, *, workspace=None, sheet=None, body=None, face=None, expre
         if not texture:
             template = 'chat-compact.md' if body == 'compact' else 'chat-sheet.md'
             instruction = project.SKILL_ROOT/'references'/template
+            if body == 'humanoid':
+                from .sheet_proportions import initial_chin
+                from .sheet_model import humanoid_skeleton
+                chin = proportions[0] if proportions else initial_chin(context['image'])
+                context['skeleton'] = dict(height=1000, chin=chin, joints=humanoid_skeleton(chin))
             return dict(status='needs_artwork', prompt=instruction.read_text('utf8'), **context)
         context['sheet'] = str(root/texture['path'])
         if face is None and saved.get('sheet') == texture['id'] and body == saved.get('body') and saved.get('face'):
@@ -232,7 +237,11 @@ def render(root, observations, context, actor, mapping):
             context = dict(context, face=face, faceSource='detected' if face else 'unresolved')
             if not face and context['expressions']:
                 raise ValueError('Could not place the expression sheet. Measure --face on the front cutout')
-        image_model.build(recipe, model)
+        parts.update(splitDetails=True, eyeSockets=context['face'])
+        project.write_json(recipe, parts)
+        built = image_model.build(recipe, model)
+        context['skeleton'] = dict(height=parts['heightPixels'],joints=parts['joints'])
+        context['surfaces'] = {p['part']:p['surfaces'] for p in built['parts']}
         wrists = chat_review.WristReview()
         face_plane = None
         if not compact and context['face']:
@@ -273,6 +282,8 @@ def render(root, observations, context, actor, mapping):
     if context['proportionsSource'] in ('sheet', 'template'):
         checks.update(needsReview=True, proportionsReview='Check the standing shape and supply --proportions')
     checks['renderNeedsReview'] = checks['needsReview']
+    if motion['gestureCoverage']['softEyes']:
+        checks.update(needsReview=True, eyeReview='Check eyelid timing where motion blur obscures the eyes')
     if 'wristReview' in checks:
         checks['needsReview'] |= checks['wristReview']['firstReviewSeconds'] is not None
     coverage = motion['directionCoverage']

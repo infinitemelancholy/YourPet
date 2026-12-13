@@ -4,7 +4,12 @@ from scipy.ndimage import gaussian_filter1d, median_filter
 from scipy.spatial.transform import Rotation
 
 
-EXPRESSIONS = ('blinkLeft', 'blinkRight', 'aa', 'happy', 'surprised', 'lookLeft', 'lookRight', 'lookUp', 'lookDown')
+PRESETS = ('blinkLeft', 'blinkRight', 'aa', 'happy', 'surprised', 'lookLeft', 'lookRight', 'lookUp', 'lookDown')
+DETAILS = tuple(feature+side for feature in (
+    'browDown', 'browOuterUp', 'eyeSquint', 'eyeWide', 'mouthSmile', 'mouthFrown',
+    'mouthUpperUp', 'mouthStretch', 'mouthPress') for side in ('Left', 'Right')) + (
+    'browInnerUp', 'mouthPucker', 'mouthFunnel')
+EXPRESSIONS = PRESETS + DETAILS
 
 
 def _expression(face):
@@ -12,12 +17,13 @@ def _expression(face):
     ratios = np.array([face['apertureLeft'], face['apertureRight']])
     lids = np.maximum(np.clip((.27-ratios)/.16, 0., 1.),
                       np.clip((np.array([face['eyeBlinkLeft'], face['eyeBlinkRight']])-.32)/.36, 0., 1.))
+    lids *= np.clip((face.get('eyeDetail',1.)-.09)/.07,0.,1.)
     smile = (face['mouthSmileLeft']+face['mouthSmileRight'])*.5
     x = .5*(face['eyeLookOutLeft']+face['eyeLookInRight']-face['eyeLookInLeft']-face['eyeLookOutRight'])
     y = .5*(face['eyeLookUpLeft']+face['eyeLookUpRight']-face['eyeLookDownLeft']-face['eyeLookDownRight'])
     gape = max(face['jawOpen']*1.55, face['lipGap'])
     return np.clip([*lids, gape, smile, face['browInnerUp']*(1.-smile),
-                    x, -x, y, -y], 0., 1.)
+                    x, -x, y, -y, *(face[name] for name in DETAILS)], 0., 1.)
 
 
 def _sample(values, times, sigma, rest):
@@ -106,6 +112,7 @@ def apply_gestures(rows, poses, rig, threshold, counts):
                if p['score'] >= threshold} for r in rows]
     faces = [_expression(d['face']) if 'face' in d else None for d in details]
     counts['face'] += sum(x is not None for x in faces)
+    counts['softEyes'] += sum(d.get('face',{}).get('eyeDetail',1.)<.16 for d in details)
     expressions = _sample(faces, times, .019, np.zeros(len(EXPRESSIONS)))
     world = poses.copy()
     for i, parent in enumerate(parents):

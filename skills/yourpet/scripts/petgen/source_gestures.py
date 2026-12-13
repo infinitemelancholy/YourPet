@@ -80,12 +80,19 @@ def details(video, root=DATA_ROOT):
                 span = np.linalg.norm(left-right)
                 if span >= 11:
                     center = (left+right)*.5 + [0., .31*span]
-                    pred = face.detect(crop(center, span*5.))
+                    facial = crop(center,span*5.)
+                    pred = face.detect(facial)
                     if pred.face_landmarks:
                         pts = np.array([[p.x, p.y] for p in pred.face_landmarks[0]])
                         eyes = (pts[[263, 33]]-.5)*span*5. + center
                         if np.max(np.linalg.norm(eyes-[left, right], axis=1)) < .67*span:
                             result['face'] = {p.category_name: p.score for p in pred.face_blendshapes[0]}
+                            # Check local focus at a fixed interocular scale.
+                            # A moving, distant face can yield confident but
+                            # spurious blinks even when the video itself is HD.
+                            band = cv2.cvtColor(facial.numpy_view()[76:120,68:156],cv2.COLOR_RGB2GRAY)
+                            edge = cv2.Laplacian(band,cv2.CV_32F).std()
+                            result['face']['eyeDetail'] = float(edge/(band.std()+12.))
                             result['face']['lipGap'] = 2.4*np.linalg.norm(pts[13]-pts[14])/np.linalg.norm(pts[263]-pts[33])
                             for name, corners, lids in [('Left', (362,263), (386,374)), ('Right', (33,133), (159,145))]:
                                 aperture = np.linalg.norm(pts[lids[0]]-pts[lids[1]])

@@ -36,6 +36,29 @@ def cutouts(sheet, top_count=4):
     return mask, ordered
 
 
+def humanoid_skeleton(chin, half=90., socket_depth=0.):
+    """Neutral joint centres on a 1000-unit, head-to-sole vertical axis."""
+    center = 500.
+    top = 1000*chin-17.
+    shoulder = top+42.
+    hip = shoulder+(1000.-shoulder)*.365
+    knee = (hip+920.)/2
+    reach = min(270., (hip-shoulder)*1.16)
+    joints = dict(hips=[center, hip], chest=[center, shoulder+55], neck=[center, top+12],
+                  upperChest=[center, shoulder+10], head=[center, top-28])
+    for side,sign in (('right',-1),('left',1)):
+        leg = center + sign*max(34.,half*.43)
+        arm = center + sign*(half-8)
+        joints[side+'UpperLeg'] = [leg,hip]
+        joints[side+'LowerLeg'] = [leg,knee]
+        joints[side+'Foot'] = [leg,925.]
+        joints[side+'Toes'] = [leg,976.,38.]
+        joints[side+'UpperArm'] = [arm,shoulder,socket_depth]
+        joints[side+'LowerArm'] = [arm,shoulder+reach*.49,socket_depth]
+        joints[side+'Hand'] = [arm,shoulder+reach,socket_depth]
+    return joints
+
+
 def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None):
     """Use normalized top-to-sole landmarks, independent of the sheet's cell sizes."""
     if not (.21 <= chin <= .47 and chin + .16 <= hem <= .99 and .15 <= hair <= 1.):
@@ -54,11 +77,11 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None):
     def span(box):
         return box[3]-box[1]
 
-    center = 500.
-    top = 1000 * chin - 17.
-    shoulder = top + 42.
-    hip = shoulder + (1000.-shoulder) * .365
-    knee = (hip + 920.) / 2
+    guide = humanoid_skeleton(chin)
+    center,hip = guide['hips']
+    top = guide['neck'][1]-12.
+    shoulder = guide['leftUpperArm'][1]
+    reach = guide['leftHand'][1]-shoulder
     # Hair tips beside the face may extend below the centre of the chin.
     head_x, face_width = section(head, .55)
     patch = mask[head[1]:head[3], head[0]:head[2]]
@@ -67,8 +90,6 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None):
     face = np.clip(face_width*scale, 255., 405.)
     bust_x, bust = section(front, .22)
     half = np.clip((hem*1000-top)*bust/span(front)/2, 74., face*.34)
-    reach = min(270., (hip-shoulder)*1.16)
-    foot_x = max(34., half*.43)
     # A flared garment can reach past the hanging forearm. Measure its
     # smaller side so a tail on one side does not push both arms forward.
     socket_depth = min(.08*reach, .3*half)
@@ -80,8 +101,8 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None):
         # Shift the painted layer and all three joints together. Limit
         # the depth to keep the arm beside the skirt in profile.
         socket_depth += np.clip(.25*overhang, 0., .04*reach)
-    joints = dict(hips=[center, hip], chest=[center, shoulder+55], neck=[center, top+12],
-                  upperChest=[center, shoulder+10], head=[center, top-28])
+    joints = humanoid_skeleton(chin, half, socket_depth)
+    foot_x = joints['leftFoot'][0]-center
     parts = []
 
     def solid(name, box, bones, x, y, w, h, depth, thickness, *, back=None, profile=None, **extra):
@@ -99,8 +120,7 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None):
         atlas = np.asarray(image.convert('RGBA'))
     for i, (side, sign) in enumerate((('right', -1), ('left', 1))):
         leg = [side+bone for bone in ('UpperLeg', 'LowerLeg', 'Foot', 'Toes')]
-        x = center + sign*foot_x
-        joints.update(zip(leg, ([x,hip], [x,knee], [x,925.], [x,976.,38.])))
+        x = joints[leg[0]][0]
         leg_width = min(foot_x*1.96, (1000-hip)*(limbs[i+2][2]-limbs[i+2][0])/span(limbs[i+2]))
         solid(side+'Leg', limbs[i+2], leg, x-leg_width/2, hip-15, leg_width, 1015-hip,
               0., leg_width*.94, profile=[[0,0,1],[.78,0,.86],[.94,.018,1.45],[1,.017,1.32]])
@@ -126,10 +146,10 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None):
         arm_h = (reach+17)/at
         sx = np.clip(arm_h/span(box), .45, .93)
         arm_w = sx*(box[2]-box[0])
-        x = center + sign*(half-8)
+        x = joints[arm[0]][0]
         wrist = x + (end-start)*sx
-        joints.update(zip(arm, ([x,shoulder,socket_depth], [(x+wrist)/2,shoulder+reach*.49,socket_depth],
-                                [wrist,shoulder+reach,socket_depth])))
+        joints[arm[1]][0] = (x+wrist)/2
+        joints[arm[2]][0] = wrist
         cutoff = end_row+1
         solid(side+'Arm', [x0,y0,x1,y0+cutoff], arm[:2], x-start*sx, shoulder-17, arm_w,
               arm_h*cutoff/len(tile), socket_depth, half*.72,
@@ -393,7 +413,7 @@ def _shade_rim(region, tile, part, height):
                   side_rgba=chart, classified_views=True)
 
 
-def volume(atlas, part, height, rest=None):
+def volume(atlas, part, height, rest=None, relief=None):
     from scipy.ndimage import distance_transform_edt
     from .image_volume import build_layer_volume, _normals
 
@@ -494,6 +514,12 @@ def volume(atlas, part, height, rest=None):
                 roll = np.clip((across/reach+.13)/.17, 0, 1)
                 band = np.clip((along-.25)/.25, 0, 1)*np.clip((1.19-along)/.25, 0, 1)
                 pos[:, 2] -= .11*reach*contact*band*roll*(1-extension)
+    if relief is not None:
+        from scipy.ndimage import map_coordinates
+        uv = region['uv']*tile.shape[1::-1]-.5
+        height_field = map_coordinates(relief,uv[:,::-1].T,order=1,mode='nearest')
+        weight = np.clip((pos[:,2]/height-part['centerDepth'])/part['thickness']*3.,-1.,1.)
+        pos[:,2] += weight*height_field*min(.006*height,.018*w)
     region['normals'] = _normals(pos, region['triangles'])
     region['fit_to_front'] = False
     if 'rearCrop' in part:

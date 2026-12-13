@@ -12,7 +12,7 @@ from scipy.spatial.transform import Rotation
 from .motion_reference import MAX_ROTATION_BRIDGE_MS, compile_observed_motion
 from .project import sha256
 from .vrm_library import parse_glb
-from .vrm_gestures import EXPRESSIONS, apply_gestures
+from .vrm_gestures import EXPRESSIONS, PRESETS, apply_gestures
 
 
 _BASIS = np.diag([1., -1., 1.])
@@ -133,13 +133,14 @@ def _write_vrma(output, rig, times, locals_, source, travel=None, expressions=No
         positions = (travel + rig['joint_rest'][0]) @ _BASIS
         channels.append(dict(sampler=len(samplers), target=dict(node=0, path='translation')))
         samplers.append(dict(input=clock, output=accessor(positions, 'VEC3'), interpolation='LINEAR'))
-    preset = {}
+    preset, custom = {}, {}
     if expressions is not None:
         for name, weights in zip(EXPRESSIONS, expressions.T, strict=True):
             # VRMA stores expression weight in the x component of a translation.
             index = len(nodes)
             nodes.append(dict(name=name))
-            preset[name] = dict(node=index)
+            tracks = preset if name in PRESETS else custom
+            tracks[name] = dict(node=index)
             values = np.zeros((len(times), 3))
             values[:, 0] = weights
             channels.append(dict(sampler=len(samplers), target=dict(node=index, path='translation')))
@@ -159,8 +160,8 @@ def _write_vrma(output, rig, times, locals_, source, travel=None, expressions=No
         extras=dict(referenceMotion=source),
     )
     if preset:
-        document['extensions'][extension]['expressions'] = dict(preset=preset)
-        document['scenes'][0]['nodes'].extend(value['node'] for value in preset.values())
+        document['extensions'][extension]['expressions'] = dict(preset=preset, custom=custom)
+        document['scenes'][0]['nodes'].extend(v['node'] for group in (preset, custom) for v in group.values())
     gltf = json.dumps(document, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
     gltf += b' ' * (-len(gltf) % 4)
     with NamedTemporaryFile(dir=output.parent, suffix='.vrma', delete=False) as handle:
@@ -340,7 +341,7 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
     fitted = Counter()
     tracks = Counter()
     solved = {}
-    detail_counts = Counter(face=0, eyeLine=0, left3D=0, right3D=0, left2D=0, right2D=0)
+    detail_counts = Counter(face=0, eyeLine=0, softEyes=0, left3D=0, right3D=0, left2D=0, right2D=0)
     directions = {}
     source_breaks = set()
     start = float(frames[0]['ptsMs'])

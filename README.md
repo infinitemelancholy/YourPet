@@ -66,7 +66,15 @@ Keep the original frame rate. The exporter samples a 60 fps timeline. It renders
 
 ### What the player can reproduce
 
-For a humanoid, YourPet estimates which side of each hand faces the camera, bends the wrist and curls the five fingers separately. The face follows the performer's head tilt, eyelids, gaze, smile and mouth opening. A close-up can drive a wink while the arms rest. Compact mascots keep their original paws. Imported models can only play the joints and expressions they provide.
+For a humanoid, YourPet estimates which side of each hand faces the camera, bends the wrist and curls the five fingers separately. The face follows head tilt, gaze, eyelids, eyebrows and lip movement. A close-up can drive a wink while the arms rest. Compact mascots keep their original paws. Imported models can only play the joints and expressions they provide.
+
+### How the character is built
+
+1. Fit a resting skeleton to the character's proportions. A portrait uses the default chibi proportions for the missing body. The generator adjusts the shoulder and wrist attachments to the illustrated sleeves.
+2. Separate visible features in the artwork. The generator traces each eye and the thin fold above the lashes, locates the mouth and cheeks, and looks for seams, cuffs, shoe boundaries and separate locks of hair.
+3. Build and skin the meshes. Adjacent surfaces share the original paint and match at their edges. Each eye gets its own morph target. The player moves the lids and fades the open-eye crease as the eye closes.
+
+The render receipt lists the fitted joints under `skeleton` and the resulting mesh names under `surfaces`. Review the blink at normal speed and paused halfway. Check that bangs, glasses and eyebrows stay in place. `motion.gestureCoverage.softEyes` counts frames with low detail around the eyes. YourPet reduces the blink strength on those frames to limit false closures.
 
 The [hand](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker) and [face](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker) models run locally. Check `motion.gestureCoverage` for the number of source frames with usable measurements. When a hand turns edge-on or disappears, the player may lose the palm direction or finger pose. Long sleeves and short arms can change where the fingers meet the face.
 

@@ -45,14 +45,17 @@ class BinaryModel:
         self.doc['accessors'].append(entry)
         return len(self.doc['accessors'])-1
 
-    def material(self, rgba, name, double_sided=False, hand=False):
+    def texture(self, rgba, name):
         stream = BytesIO()
         Image.fromarray(rgba).save(stream, format='PNG')
         view = self.buffer_view(stream.getvalue())
         index = len(self.doc['images'])
         self.doc['images'].append(dict(bufferView=view, mimeType='image/png', name=name))
         self.doc['textures'].append(dict(sampler=0, source=index))
-        texture = dict(index=index)
+        return index
+
+    def material(self, rgba, name, double_sided=False, hand=False):
+        texture = dict(index=self.texture(rgba, name))
         # Preserve the painted lighting in the source; the same pigment also supplies the shade.
         toon = dict(specVersion='1.0', shadeColorFactor=[1., 1., 1.], shadeMultiplyTexture=texture,
                     shadingToonyFactor=.95, outlineWidthMode='none', parametricRimFresnelPowerFactor=5.)
@@ -175,6 +178,13 @@ def build(parts_file, output, rig_file=None):
             return np.array(opened.convert('RGBA'))
 
     front = pixels(source['front'])
+    from .sheet_details import describe, surface_groups
+    lids = None
+    if source.get('eyeSockets'):
+        from .face_topology import eyelids
+        box = next(p['crop'] for p in source['parts'] if p['id'] in ('head','body'))
+        x0,y0,x1,y1 = box
+        lids = eyelids(front[y0:y1,x0:x1],source['eyeSockets'])
     owners = None
     if source.get('ownerMask'):
         path = root/source['ownerMask']
@@ -197,6 +207,8 @@ def build(parts_file, output, rig_file=None):
     figure_height = float(rig.get('heightPixels',ys.max()-ys.min()+1))
     if not np.isfinite(figure_height) or figure_height <= 0:
         raise ValueError('The rest figure height in pixels must be positive')
+    features = source.get('eyeSockets')
+    layers = describe(source['parts'],front,features,lids,figure_height) if source.get('splitDetails') else {}
     meters = 1.3 / figure_height
     units = np.array([meters, -meters, meters])
     parents = {k: PARENTS[k] for k in rest}
@@ -285,7 +297,8 @@ def build(parts_file, output, rig_file=None):
             opts['side_origin_x'] = part['sideOriginX']
         if part.get('surface') == 'cutout':
             from .sheet_model import volume as cutout_volume
-            regions.append(cutout_volume(rgba, part, figure_height, rest))
+            layer = layers.get(part['id'])
+            regions.append(cutout_volume(rgba, part, figure_height, rest, layer[2] if layer else None))
             observed.append(None)
             continue
         if part.get('surface') == 'sweep':
@@ -393,12 +406,6 @@ def build(parts_file, output, rig_file=None):
                 mask = (weights * np.isin(ids, indices)).sum(axis=1) >= .5
                 if mask.any():
                     cloud.append(vertices[mask]-world[keys.index(foot)])
-        a = dict(POSITION=mesh.accessor(vertices,'VEC3',5126,'<f4',34962,True),
-                 NORMAL=mesh.accessor(normals*[1.,-1.,1.], 'VEC3',5126,'<f4',34962),
-                 TEXCOORD_0=mesh.accessor(region['uv'],'VEC2',5126,'<f4',34962),
-                 JOINTS_0=mesh.accessor(ids,'VEC4',5123,'<u2',34962),
-                 WEIGHTS_0=mesh.accessor(weights,'VEC4',5126,'<f4',34962))
-        draws = []
         charts = ['front','back']
         if 'side_uv' in region:
             if not region.get('classified_views'):
@@ -407,26 +414,53 @@ def build(parts_file, output, rig_file=None):
                 side_faces = (facing[:,0] > facing[:,2]) & (facing[:,0] > facing[:,1]*.55)
                 region['face_material'][side_faces] = 2
             charts.append('side')
-        for material_id, face in enumerate(charts):
-            triangles = region['triangles'][region['face_material'] == material_id]
-            if not len(triangles):
-                continue
-            indices = triangles[:, [0,2,1]].ravel()
-            index = mesh.accessor(indices, 'SCALAR', 5125, '<u4', 34963)
-            material = mesh.material(region[face+'_rgba'], part['id']+' '+face, region.get('double_sided', False),
-                                     hand='digits' in region)
-            chart_uv = region.get(face+'_uv')
-            attributes = a if chart_uv is None else dict(a,TEXCOORD_0=mesh.accessor(chart_uv,'VEC2',5126,'<f4',34962))
-            draws.append(dict(attributes=attributes, indices=index, material=material))
-        index = len(doc['meshes'])
-        doc['meshes'].append(dict(name=part['id'], primitives=draws))
-        doc['scenes'][0]['nodes'].append(len(doc['nodes']))
-        doc['nodes'].append(dict(name=part['id']+' surface',mesh=index,skin=0))
+        materials = {}
+        surfaces = []
+        scale = None
+        if part['id'] in layers:
+            size = np.array(layers[part['id']][1].shape[::-1])
+            scale = np.array(part['placement'][2:])/size
+        groups = surface_groups(region, layers.get(part['id']), part['id'], features, scale)
+        for label, group, morph in groups:
+            # Duplicate only vertices on a cut. Skinning and normals were
+            # computed on the continuous shell, so poses can't split a seam.
+            vi, local = np.unique(region['triangles'][group], return_inverse=True)
+            local = local.reshape(-1,3)
+            a = dict(POSITION=mesh.accessor(vertices[vi],'VEC3',5126,'<f4',34962,True),
+                     NORMAL=mesh.accessor(normals[vi]*[1.,-1.,1.], 'VEC3',5126,'<f4',34962),
+                     JOINTS_0=mesh.accessor(ids[vi],'VEC4',5123,'<u2',34962),
+                     WEIGHTS_0=mesh.accessor(weights[vi],'VEC4',5126,'<f4',34962))
+            draws = []
+            item = dict(name=label, primitives=draws)
+            if morph:
+                target,offset = morph
+                delta = mesh.accessor(offset[vi]*units,'VEC3',5126,'<f4',34962,True)
+                item.update(weights=[0.],extras=dict(targetNames=[target]))
+            for material_id, face in enumerate(charts):
+                selected = local[region['face_material'][group]==material_id]
+                if not len(selected):
+                    continue
+                indices = selected[:, [0,2,1]].ravel()
+                index = mesh.accessor(indices, 'SCALAR', 5125, '<u4', 34963)
+                if face not in materials:
+                    materials[face] = mesh.material(region[face+'_rgba'], part['id']+' '+face,
+                                                    region.get('double_sided', False),hand='digits' in region)
+                uv = region.get(face+'_uv',region['uv'])
+                attrs = dict(a,TEXCOORD_0=mesh.accessor(uv[vi],'VEC2',5126,'<f4',34962))
+                draw = dict(attributes=attrs, indices=index, material=materials[face])
+                if morph:
+                    draw['targets'] = [dict(POSITION=delta)]
+                draws.append(draw)
+            index = len(doc['meshes'])
+            doc['meshes'].append(item)
+            doc['scenes'][0]['nodes'].append(len(doc['nodes']))
+            doc['nodes'].append(dict(name=label+' surface',mesh=index,skin=0))
+            surfaces.append(label)
         references = {key: input_digest(part[key]) for key in
                       ('png','backPng','sidePng','observedFrontPng','wrapTexture','cutoutFrontPng','cutoutSidePng',
                        'observedSidePng','observedOppositeSidePng','oppositeSideCutoutPng','fabricTexture','liningTexture')
                       if part.get(key)}
-        summaries.append(dict(part=part['id'], triangles=len(region['triangles']), bones=bones,
+        summaries.append(dict(part=part['id'], triangles=len(region['triangles']), bones=bones, surfaces=surfaces,
                               front=input_digest(part.get('png',source['front'])), back=references.get('backPng'),
                               sources=references))
     # Retargeters need the actual foot volume, including parts bound to the toes.
@@ -437,6 +471,8 @@ def build(parts_file, output, rig_file=None):
             low, high = points.min(axis=0), points.max(axis=0)
             boxes.append([((low+high)/2).tolist(), ((high-low)/2).tolist()])
         doc['extras'] = dict(petgenFootBoxes=boxes)
+    if lids is not None:
+        doc.setdefault('extras', {})['petgenEyelids'] = mesh.texture(lids, 'eyelid data')
     clearance = sleeve_clearance(source['parts'], regions, rest, meters)
     if clearance:
         doc.setdefault('extras', {})['petgenSleeveFit'] = clearance

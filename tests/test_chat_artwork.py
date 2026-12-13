@@ -10,10 +10,32 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/yourpet/scr
 from petgen import project
 from petgen.chat import _previous_artwork
 from petgen.face_landmarks import locate
+from petgen.face_topology import eyelids
 from petgen.sheet_proportions import _compact, _hair, _visible_tip
 
 
 class ChatArtworkTest(unittest.TestCase):
+    def test_blink_retires_the_separate_lid_fold_but_keeps_brow_and_fringe(self):
+        for skin in ((246,211,185),(184,115,81)):
+            with self.subTest(skin=skin):
+                head = np.full((144,224,4),(*skin,255),np.uint8)
+                y,x = np.indices(head.shape[:2])
+                head[12:82,108:116,:3] = [84,75,128]
+                for cx in (70,154):
+                    offset = (x-cx)/28.
+                    eye = offset**2+((y-74)/19.)**2<1.
+                    head[eye,:3] = (44,25,44)
+                    head[33:37,cx-17:cx+17,:3] = (36,28,51)
+                    fold = (abs(y-(50+9.*offset**2))<1.3) & (abs(offset)<.73)
+                    head[fold,:3] = np.array(skin)-55
+                field = eyelids(head,[70,74,154,74,112,115,28,22,14])[:,:224]
+                for cx in (70,154):
+                    self.assertGreater(field[50,cx,3],230)
+                    self.assertGreater(field[74,cx,3],230)
+                    np.testing.assert_allclose(field[50,cx,:3],skin,atol=5)
+                    self.assertEqual(field[35,cx,3],0)
+                self.assertEqual(field[66,112,3],0)
+
     def test_short_hair_stays_on_the_head_and_long_hair_uses_visible_length(self):
         head = np.ones((100, 95), bool)
         self.assertEqual(_hair(.33, [head, head], None), .33)

@@ -102,7 +102,7 @@ def _compact(solid, pieces):
     return None
 
 
-def _humanoid(image, solid, outfit):
+def _standing(image):
     h = len(image)
     pad = round(.04*h)
     query = np.pad(image, ((pad, pad), (pad, pad), (0, 0)), constant_values=247)
@@ -120,7 +120,22 @@ def _humanoid(image, solid, outfit):
         return None
     # The default chibi figure is at most three heads tall. Keep larger
     # illustrated heads and scale the garment and hair with the body.
-    chin = max(source_chin, 1/3)
+    return max(source_chin, 1/3), hip, ankles, source_chin
+
+
+def initial_chin(reference):
+    """Resolve the rest pose before asking Codex for clothing or limb art."""
+    figure = _figure(reference, None)
+    body = _standing(figure[0]) if figure is not None else None
+    return round(body[0], 3) if body else .34
+
+
+def _humanoid(image, solid, outfit):
+    body = _standing(image)
+    if body is None:
+        return None
+    h = len(image)
+    chin, hip, ankles, source_chin = body
     outfit = _width(outfit)
     if _band(outfit, .74, .9) > 1.15*_band(outfit, .15, .30):
         # A flared lower panel ends where the silhouette narrows to the legs.

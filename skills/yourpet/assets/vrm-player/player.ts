@@ -200,7 +200,9 @@ export class PetPlayer {
       const bounds = new Box3()
       const relaxedArms = ARMS.map(arm => restArm(vrm, arm))
       const paint = outfit.expressions && await loadAsset(outfit.expressions, this.fetchResource)
-      const expression = outfit.face ? await bindFace(vrm, outfit.face, paint?.bytes) : undefined
+      const socket = gltf.userData.petgenEyelids
+      const eyelids = socket === undefined ? undefined : await gltf.parser.getDependency('texture', socket)
+      const expression = outfit.face ? await bindFace(vrm, outfit.face, paint?.bytes, eyelids) : undefined
       const model = { vrm, mixer: new AnimationMixer(vrm.scene), bounds, relaxedArms, expression }
       applyIdle(model, 0)
       vrm.update(0)
