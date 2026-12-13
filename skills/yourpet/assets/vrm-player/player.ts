@@ -1,5 +1,5 @@
 import {
-  AnimationMixer, Box3, DirectionalLight, HemisphereLight, LoopOnce, MathUtils,
+  AnimationMixer, Box3, DirectionalLight, HemisphereLight, LoopOnce, MathUtils, Mesh,
   OrthographicCamera, Quaternion, Scene, Vector3, WebGLRenderer,
 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
@@ -192,7 +192,18 @@ export class PetPlayer {
       }
 
       VRMUtils.rotateVRM0(vrm)
-      vrm.scene.traverse(object => { object.frustumCulled = false })
+      // The colour and shade maps cover the same folds at grazing angles.
+      // Filter along the compressed axis without softening the other one.
+      const samples = Math.min(8, this.renderer.capabilities.getMaxAnisotropy())
+      vrm.scene.traverse(object => {
+        object.frustumCulled = false
+        if (!(object instanceof Mesh) || samples <= 1) return
+        for (const material of [object.material].flat()) {
+          for (const texture of [material.map, material.shadeMultiplyTexture]) {
+            if (texture) texture.anisotropy = samples
+          }
+        }
+      })
       if (vrm.lookAt) {
         const lookAt = new VRMLookAtQuaternionProxy(vrm.lookAt)
         lookAt.name = 'lookAtQuaternionProxy'
