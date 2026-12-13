@@ -4,6 +4,71 @@ import numpy as np
 from .rig import rotation_between
 
 
+def projected_segments(frames, observations, source):
+    """Measure in-frame segments of unambiguous actors and score both endpoints."""
+    points = np.full((len(frames), len(source), len(source[0]), 2), np.nan)
+    scores = np.zeros(points.shape[:-1])
+    for index, (frame, person) in enumerate(zip(frames, observations)):
+        if frame['detectionState'] != 'detected' or person.get('identityAmbiguous'):
+            continue
+        joints = {joint['name']: joint for joint in person['joints']}
+        for side, chain in enumerate(source):
+            for part, name in enumerate(chain):
+                joint = joints.get(name)
+                if joint and 0 <= joint['x'] < frame['width'] and 0 <= joint['y'] < frame['height']:
+                    points[index, side, part] = joint['x'], joint['y']
+                    scores[index, side, part] = joint['score']
+    deltas = np.diff(points, axis=2)
+    confidence = np.minimum(scores[:, :, 1:], scores[:, :, :-1])
+    return deltas, confidence
+
+
+def projected_anchors(angles, measure, scores, reference, times, threshold, *, track_weak=False):
+    """Keep a weak direction only with two compatible neighbors in the same run."""
+    floor = max(.28, threshold - .14)
+    candidates = (measure >= .22 * reference) & (scores >= floor)
+    eligible = candidates
+    if track_weak:
+        faint = (measure >= .3 * reference) & (scores >= max(.22, threshold - .22))
+        eligible = candidates | faint
+    directions = np.column_stack((np.cos(angles), np.sin(angles)))
+    selected = []
+    for index in np.flatnonzero(eligible):
+        lo = np.searchsorted(times, times[index] - 112.)
+        hi = np.searchsorted(times, times[index] + 112., side='right')
+        before = lo + np.flatnonzero(candidates[lo:index])
+        after = index + 1 + np.flatnonzero(candidates[index+1:hi])
+        before_cos = directions[before] @ directions[index]
+        after_cos = directions[after] @ directions[index]
+        reliable = scores[index] >= threshold
+        corroborated = candidates[index] and np.count_nonzero(np.r_[before_cos, after_cos] > .75) >= 2
+        if track_weak and faint[index] and not reliable and not corroborated:
+            # Very faint joints need a sustained track at a consistent scale and
+            # bearing, with a stronger measurement in the same neighborhood.
+            close = lo + np.flatnonzero(faint[lo:hi])
+            ratio = measure[close] / measure[index]
+            match = close[(directions[close] @ directions[index] > .95)
+                          & (ratio >= 1/1.45) & (ratio <= 1.45)]
+            corroborated = (len(match) >= 4 and times[match[-1]] - times[match[0]] >= 90.
+                            and np.any(candidates[match]))
+        # An isolated opposite direction between agreeing observations is
+        # possible at a fully visible fast turn. Keep it where the segment
+        # has enough projected length and all its joints are confident.
+        ambiguous = False
+        if len(before) and len(after):
+            strong_before = before[scores[before] >= max(.60, threshold)]
+            strong_after = after[scores[after] >= max(.60, threshold)]
+            last = strong_before[-1] if len(strong_before) else before[-1]
+            following = strong_after[0] if len(strong_after) else after[0]
+            ambiguous = (directions[last] @ directions[following] > .68
+                         and max(directions[last] @ directions[index], directions[following] @ directions[index]) < .25
+                         and (measure[index] < .52 * reference
+                              or scores[index] < .65))
+        if (reliable or corroborated) and not ambiguous:
+            selected.append(index)
+    return selected
+
+
 def calibrate_segment_lengths(deltas, confidence, shot_ids, *, minimum_score=.6,
                               quantile=.9, minimum_observations=12):
     """Estimate projected lengths at extension, pooled over homologous sides.

@@ -71,7 +71,10 @@ def _previous_artwork(projects, image_id, body):
         if 'revision' not in saved or (body and body != saved['body']):
             continue
         receipt = folder/'renders'/saved['revision']/'render.json'
-        if not receipt.is_file() or json.loads(receipt.read_bytes())['checks']['needsReview']:
+        if not receipt.is_file():
+            continue
+        checks = json.loads(receipt.read_bytes())['checks']
+        if checks.get('renderNeedsReview', checks['needsReview']):
             continue
         _, doc = project.load_project(folder)
         refs = {r['id']: r for r in doc['references']}
@@ -249,6 +252,11 @@ def render(root, observations, context, actor, mapping):
         checks.update(needsReview=True, faceReview='Check for a visible face and supply --face if present')
     if context['proportionsSource'] in ('sheet', 'template'):
         checks.update(needsReview=True, proportionsReview='Check the standing shape and supply --proportions')
+    checks['renderNeedsReview'] = checks['needsReview']
+    coverage = motion['directionCoverage']
+    if coverage['firstReviewSeconds'] is not None:
+        checks.update(needsReview=True, sourceReview=dict(firstReviewSeconds=coverage['firstReviewSeconds'],
+                      heldFrames=motion['heldFrames'], longGaps=coverage['longGaps']))
     receipt = dict(status='rendered', library=str(library), revision=revision, output=video, checks=checks,
                    recipe=str(destination/'parts.json'), fitSha256=fit['fitSha256'],
                    motion={k:v for k,v in motion.items() if k != 'output'}, **context)

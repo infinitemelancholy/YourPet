@@ -91,5 +91,12 @@ class ChatArtworkTest(unittest.TestCase):
             self.assertEqual(project.sha256(paint), project.sha256(base/'face.png'))
             self.assertIsNone(_previous_artwork(base, digest, 'humanoid'))
             self.assertIsNone(_previous_artwork(base, digest[:16]+'0'*48, None))
+            # An occluded dancer in a previous clip cannot invalidate clean artwork.
+            source_only = base/(digest[:16]+'-flagged')/'renders/one/render.json'
+            project.write_json(source_only, dict(checks=dict(needsReview=True, renderNeedsReview=False,
+                               sourceReview=dict(heldFrames=1))))
+            self.assertIsNone(_previous_artwork(base, digest, 'compact'))
+            project.write_json(source_only, dict(checks=dict(needsReview=True, renderNeedsReview=True)))
+            self.assertIsNotNone(_previous_artwork(base, digest, 'compact'))
             completed('different', [.31, .72, .42])
             self.assertIsNone(_previous_artwork(base, digest, 'compact'))

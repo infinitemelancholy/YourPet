@@ -9,10 +9,46 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/codex-anime
 from petgen.chat import _foreground_track
 from petgen.vrm_dance import _space_steps, _support_track, articulate
 from petgen.vrm_export import frame_count
-from petgen.vrm_reference_motion import _steady_directions
+from petgen.vrm_reference_motion import _arm_support, _direction_coverage, _steady_directions
 
 
 class ChatMotionTest(unittest.TestCase):
+    def test_weak_wrist_needs_local_agreement_on_the_selected_actor(self):
+        rows = []
+        for i in range(30):
+            # Both arms establish scale. Only the left wrist fades during the lift.
+            joints = [dict(name=side+'_'+joint, x=60, y=height,
+                           score=.8 if side == 'right' or joint != 'wrist' else .34 if i == 15 else .27)
+                      for side in ('left', 'right')
+                      for joint, height in [('shoulder', 40), ('elbow', 60), ('wrist', 80)]]
+            rows.append(dict(ptsMs=i*33., durationMs=33., width=120, height=120, detectionState='detected',
+                             observations=[dict(actorTrackId='first', joints=joints)]))
+        recovered = _arm_support(rows, .45)
+        self.assertEqual(recovered[16], {('leftLowerArm', 'leftHand')})
+        self.assertNotIn(10, recovered)
+        wrist = rows[16]['observations'][0]['joints'][2]
+        self.assertEqual(wrist['score'], .27)
+        wrist['y'] = 40
+        self.assertNotIn(16, _arm_support(rows, .45))
+        wrist['y'] = 80
+        rows[16]['interpolationBreakBefore'] = True
+        self.assertNotIn(16, _arm_support(rows, .45))
+        del rows[16]['interpolationBreakBefore']
+        for row in rows[16:]:
+            row['observations'][0]['actorTrackId'] = 'second'
+        self.assertNotIn(16, _arm_support(rows, .45))
+
+    def test_direction_coverage_separates_held_people_and_local_gaps_on_the_source_clock(self):
+        frames = [dict(ptsMs=700+i*40, durationMs=40, sourceFrameId=str(i), shotId=int(i>=2)) for i in range(10)]
+        selected = {str(i): {} for i in range(10) if i != 3}
+        for i, kind in enumerate(('direct', 'supported', 'interpolated'), 7):
+            selected[str(i)]['leftLowerArm'] = kind
+        report = _direction_coverage(frames, selected, 700, ['leftLowerArm'], set())
+        self.assertEqual(report['firstReviewSeconds'], .12)
+        self.assertEqual(report['longGaps'], ['leftLowerArm'])
+        self.assertEqual(report['bones']['leftLowerArm'], dict(direct=1, supported=1, interpolated=1,
+                         fallback=6, longestFallbackSeconds=[.16, .28]))
+
     def test_edge_visitors_do_not_override_a_continuous_dancer(self):
         def person(track, x):
             names = ['left_hip', 'right_hip', 'left_shoulder', 'left_knee', 'left_ankle']

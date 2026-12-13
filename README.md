@@ -52,6 +52,8 @@ python scripts/pet.py from-chat --image "character.png" --video "dance.mp4"
 
 返回 `rendered` 后，打开 `output.path` 查看 1920×1080、60 帧/秒的透明视频。`checks` 包含待机和完整舞蹈的手掌遮挡、脚部包围盒重叠、画面边缘和肢体长度检查。待机时还会检查小臂是否被衣服大面积遮住。`needsReview` 为真时，从对应的 `firstReviewSeconds` 附近开始回看。还需检查换向、表情和脚步。生成过程不会覆盖当前桌宠。
 
+`motion.directionCoverage.bones` 按原视频帧数列出每段手臂和腿的来源。两个端点都可靠时记为 `direct`，相邻帧支持的方向记为 `supported`，短缺口插值记为 `interpolated`，沿用先前或初始角度记为 `fallback`。四项之和加上未选中人物的 `motion.heldFrames` 等于原片帧数。镜头内连续缺少方向超过 100 毫秒或有人物缺帧时，`checks.sourceReview` 会标出首个复核时间。对照原片检查 `longestFallbackSeconds` 标记的区间，尤其是快速抬手、转身和脚部出画。只有视频追踪需要复核时，换舞仍可沿用检查通过的角色素材。
+
 完整的角色制作流程见[技能使用说明](skills/codex-anime-pet/SKILL.md)，浮窗的运行条件、安装和恢复步骤见[桌面宿主指南](skills/codex-anime-pet/references/codex-target.md)。
 
 同一份骨架模板可以按角色的分层蒙版定位关节。生成器也能按部件归属检查补画的贴图，避免把头发或配饰一起画进衣服。自己的角色图、拟合后的骨架和贴图都保存在本机。[分层与骨位拟合](skills/codex-anime-pet/references/segmentation.md)

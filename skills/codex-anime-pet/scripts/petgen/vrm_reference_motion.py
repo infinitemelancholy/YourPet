@@ -9,7 +9,7 @@ from tempfile import NamedTemporaryFile
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from .motion_reference import compile_observed_motion
+from .motion_reference import MAX_ROTATION_BRIDGE_MS, compile_observed_motion
 from .project import sha256
 from .vrm_library import parse_glb
 
@@ -164,7 +164,7 @@ def _write_vrma(output, rig, times, locals_, source, travel=None):
     return list(dict.fromkeys(names[row['target']['node']] for row in channels))
 
 
-def _steady_directions(poses, timestamps, rig):
+def _steady_directions(poses, timestamps, rig, arm_weights=None):
     """Filter planar directions in world coordinates without changing beat times."""
     from scipy.ndimage import median_filter
     parents = rig['joint_parents']
@@ -192,10 +192,15 @@ def _steady_directions(poses, timestamps, rig):
             track[start+1:end] = np.interp(timestamps[start+1:end], timestamps[[start, end]],
                                            track[[start, end]])
     filtered = np.empty_like(angles)
+    if arm_weights is not None:
+        arms = [i for i, name in enumerate(rig['joint_names']) if name.endswith('Arm')]
     for i, stamp in enumerate(timestamps):
         lo, hi = np.searchsorted(timestamps, [stamp-125, stamp+125])
         weights = np.exp(-.5*((timestamps[lo:hi]-stamp)/44.)**2)
         filtered[i] = np.average(angles[lo:hi], axis=0, weights=weights)
+        if arm_weights is not None:
+            local = weights[:, None] * arm_weights[lo:hi, arms]
+            filtered[i, arms] = np.average(angles[lo:hi, arms], axis=0, weights=local)
     children = parents >= 0
     filtered[:, children] -= filtered[:, parents[children]]
     return Rotation.from_euler('z', filtered.ravel()).as_matrix().reshape(poses.shape)
@@ -214,6 +219,79 @@ def _orient_broad_feet(rotations, rig):
             parent = rig['joint_parents'][parent]
         world = basis @ rotations[:, foot]
         rotations[:, foot] = basis.transpose(0, 2, 1) @ broad_foot_axes(world)
+
+
+def _arm_support(rows, threshold):
+    """Recover individual projected directions without raising landmark scores."""
+    from .limb_projection import calibrate_segment_lengths, projected_anchors, projected_segments
+
+    sides = ('left', 'right')
+    bones = ('UpperArm', 'LowerArm', 'Hand')
+    source = [[side + '_' + _LIMBS[name] for name in bones] for side in sides]
+    actors = [row['observations'][0] for row in rows]
+    times = np.asarray([row['ptsMs'] for row in rows], float)
+    starts = [0]
+    for i in range(1, len(rows)):
+        if (rows[i].get('interpolationBreakBefore')
+                or times[i] - times[i-1] > rows[i-1]['durationMs'] + 1e-6
+                or actors[i].get('actorTrackId') != actors[i-1].get('actorTrackId')
+                or actors[i].get('identityAmbiguous') or actors[i-1].get('identityAmbiguous')):
+            starts.append(i)
+    support = {}
+    for lo, hi in zip(starts, starts[1:] + [len(rows)]):
+        if hi - lo < 3:
+            continue
+        deltas, confidence = projected_segments(rows[lo:hi], actors[lo:hi], source)
+        lengths = calibrate_segment_lengths(deltas, confidence, [0] * (hi-lo), minimum_score=threshold)[0]
+        for side, segment in np.ndindex(deltas.shape[1:3]):
+            reference = lengths[segment]
+            if not np.isfinite(reference):
+                continue
+            vectors = deltas[:, side, segment]
+            scores = confidence[:, side, segment]
+            angles = np.arctan2(vectors[:, 1], vectors[:, 0])
+            anchors = projected_anchors(angles, np.linalg.norm(vectors, axis=1), scores,
+                                        reference, times[lo:hi], threshold, track_weak=True)
+            pair = (sides[side] + bones[segment], sides[side] + bones[segment + 1])
+            for index in anchors:
+                if scores[index] < threshold:
+                    support.setdefault(lo + index, set()).add(pair)
+    return support
+
+
+def _direction_coverage(frames, directions, start, bones, breaks):
+    """Count source exposures before smoothing, contact fitting and resampling."""
+    counts = {name: dict(direct=0, supported=0, interpolated=0, fallback=0) for name in bones}
+    gaps = {}
+    longest = {}
+    first = None
+    missing = set()
+    for row in frames:
+        time = row['ptsMs'] - start
+        observed = directions.get(row['sourceFrameId'])
+        if observed is None:
+            gaps.clear()
+            first = time if first is None else min(first, time)
+            continue
+        for name, summary in counts.items():
+            state = observed.get(name, 'fallback')
+            summary[state] += 1
+            if state != 'fallback':
+                gaps.pop(name, None)
+                continue
+            key = row['shotId']
+            if name not in gaps or gaps[name][0] != key or row['sourceFrameId'] in breaks:
+                gaps[name] = (key, time)
+            begin = gaps[name][1]
+            end = time + row['durationMs']
+            if end - begin > longest.get(name, 0.):
+                longest[name] = end - begin
+                summary['longestFallbackSeconds'] = [begin / 1000., end / 1000.]
+            if end - begin > MAX_ROTATION_BRIDGE_MS + 1e-6:
+                missing.add(name)
+                first = begin if first is None else min(first, begin)
+    return dict(bones=counts, longGaps=sorted(missing),
+                firstReviewSeconds=first / 1000. if first is not None else None)
 
 
 def build_motion(observations, model, output, *, actor_track_id=None, selection=None,
@@ -244,6 +322,8 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
     fitted = Counter()
     tracks = Counter()
     solved = {}
+    directions = {}
+    source_breaks = set()
     stabilize = stabilize or weight_shift
     for _, group in groupby(frames, key=lambda frame: frame['shotId']):
         chosen = []
@@ -273,14 +353,30 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
 
         if not chosen:
             continue
+        support = _arm_support(chosen, score_threshold) if weight_shift else {}
         motion = compile_observed_motion(chosen, rig, joint_map, observation_indices=[0] * len(chosen),
                                          score_threshold=score_threshold, sample_mode='source-continuous',
-                                         aim_children=aim_children)
+                                         aim_children=aim_children, direction_support=support)
         count = len(chosen)
         samples = motion['frames'][:count]
         poses = np.array([frame['localRotations'] for frame in samples])
         breaks = [bool(frame.get('interpolationBreakBefore')) for frame in samples]
         displacements = np.zeros((count, 3))
+        weights = np.ones(poses.shape[:2]) if support else None
+        arm_weight = {'direct': 1., 'supported': .75}
+        for i, evidence in enumerate(motion['observationEvidence']):
+            fitted.update(evidence['fittedParentRotations'])
+            states = dict.fromkeys(evidence['fittedParentRotations'], 'direct')
+            states.update(dict.fromkeys(evidence.get('interpolatedParentRotations', ()), 'interpolated'))
+            states.update(dict.fromkeys(evidence.get('supportedParentRotations', ()), 'supported'))
+            for cue in evidence.get('sourceLimbConfidenceSupport', ()):
+                states[cue['joint']] = 'supported'
+            directions[evidence['sourceFrameId']] = states
+            if weights is not None:
+                # Avoid pulling a measured gesture toward a nearby stale pose.
+                for j, name in enumerate(rig['joint_names']):
+                    if name.endswith('Arm'):
+                        weights[i, j] = arm_weight.get(states.get(name), .5)
         if stabilize:
             # A reviewed index sequence already resolves the subject on
             # ambiguous frames. Never smooth across an edit or a missing pose.
@@ -292,14 +388,15 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
             starts = [0] + [i for i in range(1, count) if breaks[i]]
             for lo, hi in zip(starts, starts[1:]+[count]):
                 if hi-lo >= 3:
-                    poses[lo:hi] = _steady_directions(poses[lo:hi], stamps[lo:hi], rig)
+                    poses[lo:hi] = _steady_directions(poses[lo:hi], stamps[lo:hi], rig,
+                                                     weights[lo:hi] if weights is not None else None)
                 if weight_shift:
                     from .vrm_dance import articulate
                     displacements[lo:hi] = articulate(chosen[lo:hi], poses[lo:hi], rig, score_threshold,
                                                      broad_feet=broad_feet)
-        for frame, pose, cut, shift, evidence in zip(samples, poses, breaks, displacements,
-                                                     motion['observationEvidence'], strict=True):
-            fitted.update(evidence['fittedParentRotations'])
+        for frame, pose, cut, shift in zip(samples, poses, breaks, displacements, strict=True):
+            if cut:
+                source_breaks.add(frame['sourceFrameId'])
             solved[frame['sourceFrameId']] = pose, cut, shift
     if not solved:
         raise ValueError('No selected detected-person observations')
@@ -338,6 +435,8 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
     if weight_shift:
         source['weightShift'] = True
     animated = _write_vrma(output, rig, times, samples, source, np.array(travel) if weight_shift else None)
+    bones = [name for name in joint_map if name.endswith(('Arm', 'Leg'))]
+    coverage = _direction_coverage(frames, directions, start, bones, source_breaks)
     return dict(output=str(output), sha256=sha256(output), modelSha256=sha256(model),
                 observationSha256=sha256(observations), durationSeconds=source_times[-1],
-                animationChannels=animated, **source)
+                animationChannels=animated, directionCoverage=coverage, **source)

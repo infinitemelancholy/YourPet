@@ -595,7 +595,8 @@ def _maximum_bone_length_error(positions, parents, offsets):
 
 def retarget_observation_to_rig(observation,rig,joint_map,*,score_threshold=.45,
                                 previous_local_rotations=None,root_translation=(0.,0.,0.),
-                                aim_children=None,aim_spans=None,torso_pair_support=None):
+                                aim_children=None,aim_spans=None,torso_pair_support=None,
+                                supported_pairs=()):
     """Fit observed planar directions to a real branching fixed-length rig.
 
     joint_map explicitly maps target names to one source landmark name or a
@@ -634,6 +635,7 @@ def retarget_observation_to_rig(observation,rig,joint_map,*,score_threshold=.45,
     local=np.broadcast_to(np.eye(3),(len(names),3,3)).copy() if previous_local_rotations is None else np.asarray(previous_local_rotations,float).copy()
     positions,world=forward_kinematics(rig,local,root_translation=root_translation)
     fitted=[];residuals=[];span_residuals=[]
+    supported = []
     used_torso_support = False
     for parent,name in enumerate(names):
         source_parent=mapped.get(name)
@@ -646,7 +648,9 @@ def retarget_observation_to_rig(observation,rig,joint_map,*,score_threshold=.45,
             pair_support = (torso_pair_support is not None and aim_children and aim_children.get(name)==names[child]
                 and set(source_parent['sourceNames'])=={'left_hip','right_hip'}
                 and set(source_child['sourceNames'])=={'left_shoulder','right_shoulder'})
-            if not pair_support and (not source_parent['usable'] or not source_child['usable']):continue
+            if not (pair_support or (source_parent['usable'] and source_child['usable'])
+                    or (name, names[child]) in supported_pairs):
+                continue
             direction=source_child['point']-source_parent['point'];rest=offsets[child,:2]
             if min(np.linalg.norm(direction),np.linalg.norm(rest))<1e-8:continue
             if pair_support:
@@ -681,6 +685,9 @@ def retarget_observation_to_rig(observation,rig,joint_map,*,score_threshold=.45,
         local[parent]=desired if parents[parent]<0 else world[parents[parent]].T@desired
         positions,world=forward_kinematics(rig,local,root_translation=root_translation)
         fitted.append(name)
+        if supported_pairs and pairs and span_angle is None and all(
+                (name, child) in supported_pairs for *_, child in pairs):
+            supported.append(name)
         if span_angle is not None:
             actual_span = positions[second_index, :2] - positions[first_index, :2]
             error = abs(math.remainder(math.atan2(actual_span[1], actual_span[0]) - observed_angle, math.pi))
@@ -694,6 +701,7 @@ def retarget_observation_to_rig(observation,rig,joint_map,*,score_threshold=.45,
                 root_translation=np.asarray(root_translation,float),
                 evidence=dict(method='observed-planar-directions-branch-constrained-fk',jointObservations=uncertainty,
                     fittedParentRotations=fitted,directionResiduals=residuals,maximumBoneLengthError=bone_error,
+                    **({'supportedParentRotations': supported} if supported else {}),
                     **({'sourceTorsoDirectionSupport':torso_pair_support} if used_torso_support else {}),
                     **({'spanResiduals': span_residuals} if aim_spans else {}),
                     fallback='previous-local-rotation' if previous_local_rotations is not None else 'rest-local-rotation',
@@ -855,6 +863,8 @@ def _complete_projected_segments(deltas, confidence, references, times, threshol
     measurements. Keep clear observations, interpolate unsupported azimuths
     between local anchors, and carry an observed pose through longer gaps.
     """
+    from .limb_projection import projected_anchors
+
     measure = np.linalg.norm(deltas, axis=-1)
     anchor = np.zeros_like(confidence, dtype=bool)
     fitted = deltas.copy()
@@ -862,38 +872,10 @@ def _complete_projected_segments(deltas, confidence, references, times, threshol
         reference = references[segment]
         if not np.isfinite(reference):
             continue
-        candidates = ((measure[:, side, segment] >= .22 * reference)
-                      & (confidence[:, side, segment] >= max(.28, threshold - .14)))
-        indexes = np.flatnonzero(candidates)
-        if not len(indexes):
-            continue
         planar = deltas[:, side, segment]
         angles = np.arctan2(planar[:, 1], planar[:, 0])
-        directions = np.column_stack((np.cos(angles), np.sin(angles)))
-        selected = []
-        for index in indexes:
-            nearby = indexes[(indexes != index) & (np.abs(times[indexes] - times[index]) <= 112.)]
-            before = nearby[nearby < index]
-            after = nearby[nearby > index]
-            before_cos = directions[before] @ directions[index]
-            after_cos = directions[after] @ directions[index]
-            reliable = confidence[index, side, segment] >= threshold
-            corroborated = np.count_nonzero(np.r_[before_cos, after_cos] > .75) >= 2
-            # An isolated opposite direction between agreeing observations is
-            # possible at a fully visible fast turn. Keep it where the segment
-            # has enough projected length and all its joints are confident.
-            ambiguous = False
-            if len(before) and len(after):
-                strong_before = before[confidence[before, side, segment] >= max(.60, threshold)]
-                strong_after = after[confidence[after, side, segment] >= max(.60, threshold)]
-                last = strong_before[-1] if len(strong_before) else before[-1]
-                following = strong_after[0] if len(strong_after) else after[0]
-                ambiguous = (directions[last] @ directions[following] > .68
-                             and max(directions[last] @ directions[index], directions[following] @ directions[index]) < .25
-                             and (measure[index, side, segment] < .52 * reference
-                                  or confidence[index, side, segment] < .65))
-            if (reliable or corroborated) and not ambiguous:
-                selected.append(index)
+        selected = projected_anchors(angles, measure[:, side, segment], confidence[:, side, segment],
+                                     reference, times, threshold)
         if not selected:
             continue
         first, last = selected[0], selected[-1]
@@ -981,26 +963,13 @@ def _stabilize_limb_axes(samples, rig, chains, times):
 
 def _fit_forward_limb_chains(frames, observations, samples, rig, joint_map, chains, threshold):
     from .limb_projection import (apply_limb_directions, calibrate_segment_lengths,
-                                  limit_inferred_elevation, weak_perspective_directions)
+                                  limit_inferred_elevation, projected_segments, weak_perspective_directions)
     from .rig import forward_kinematics
 
     names = list(rig['joint_names'])
     indices = np.array([[names.index(name) for name in chain] for chain in chains])
     source = [[joint_map[name] for name in chain] for chain in chains]
-    points = np.full((len(frames), len(chains), len(source[0]), 2), np.nan)
-    scores = np.zeros(points.shape[:-1])
-    for index, (frame, person) in enumerate(zip(frames, observations)):
-        if frame['detectionState'] != 'detected' or person.get('identityAmbiguous'):
-            continue
-        joints = {joint['name']: joint for joint in person['joints']}
-        for side, chain in enumerate(source):
-            for part, name in enumerate(chain):
-                joint = joints.get(name)
-                if joint and 0 <= joint['x'] < frame['width'] and 0 <= joint['y'] < frame['height']:
-                    points[index, side, part] = joint['x'], joint['y']
-                    scores[index, side, part] = joint['score']
-    deltas = np.diff(points, axis=2)
-    confidence = np.minimum(scores[:, :, 1:], scores[:, :, :-1])
+    deltas, confidence = projected_segments(frames, observations, source)
     shots = [row['shotId'] for row in frames]
     lengths = calibrate_segment_lengths(deltas, confidence, shots, minimum_score=max(.6, threshold))
     times = np.asarray([row['ptsMs'] for row in frames])
@@ -1023,7 +992,7 @@ def _fit_forward_limb_chains(frames, observations, samples, rig, joint_map, chai
 
 def compile_observed_motion(frames,rig,joint_map,*,actor_track_id=None,observation_indices=None,
                             score_threshold=.45,sample_mode='hold',aim_children=None,forward_limb_chains=None,
-                            aim_spans=None, use_world_depth=True, selected_out=None):
+                            aim_spans=None, use_world_depth=True, selected_out=None, direction_support=None):
     """Bind selected real reference observations into standard runtime frames.
 
     frames are analyzer rows with PTS/duration/observations. Selection is either
@@ -1051,6 +1020,7 @@ def compile_observed_motion(frames,rig,joint_map,*,actor_track_id=None,observati
     previous=None;output=[];evidence=[];samples=[]
     breaks = {}
     previous_track = None
+    previous_reliable = False
     selected = []
     start=float(frames[0]['ptsMs'])
     for index,frame in enumerate(frames):
@@ -1077,7 +1047,8 @@ def compile_observed_motion(frames,rig,joint_map,*,actor_track_id=None,observati
             previous = None
         solved=retarget_observation_to_rig(observation,rig,joint_map,score_threshold=score_threshold,
                                            previous_local_rotations=previous,aim_children=aim_children,aim_spans=aim_spans,
-                                           torso_pair_support=torso_support.get(index))
+                                           torso_pair_support=torso_support.get(index),
+                                           supported_pairs=direction_support.get(index, ()) if direction_support else ())
         previous=solved['local_rotations']
         previous_track = track
         samples.append(solved)
@@ -1089,15 +1060,17 @@ def compile_observed_motion(frames,rig,joint_map,*,actor_track_id=None,observati
             anchors = observed_wrist_anchors(frame, observation, wrist_chains, score_threshold)
             if anchors:
                 evidence[-1]['observedWristAnchors'] = anchors
+        # A weak arm estimate cannot reestablish tracking for other limbs.
+        proof = solved['evidence']
+        reliable = (frame['detectionState'] == 'detected' and not identity_ambiguous
+                    and len(proof['fittedParentRotations']) > len(proof.get('supportedParentRotations', ())))
         if continuous and index:
             before = frames[index-1]
             disconnected = frame['ptsMs'] - before['ptsMs'] > before['durationMs'] + 1e-6
-            uncertain = any(row['detectionState'] != 'detected' or row['identityAmbiguous']
-                            for row in evidence[-2:]) or any(not sample['evidence']['fittedParentRotations']
-                                                           for sample in samples[-2:])
-            if explicit_break or actor_changed or disconnected or uncertain:
+            if explicit_break or actor_changed or disconnected or not (reliable and previous_reliable):
                 breaks[index] = ('explicit-source-break' if explicit_break else 'actor-track-change' if actor_changed
                                  else 'source-time-gap' if disconnected else 'uncertain-tracking')
+        previous_reliable = reliable
     times = [float(frame['ptsMs']) for frame in frames]
     starts = [0, *breaks]
     ends = [*breaks, len(samples)]

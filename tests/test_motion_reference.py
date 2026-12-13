@@ -122,6 +122,18 @@ class MotionReferenceTest(unittest.TestCase):
                                    [np.cos(np.pi / 8), np.sin(np.pi / 8), 0], atol=1e-9)
         np.testing.assert_allclose(clip["frames"][3]["jointMatrices"][1][12:15], [0, 1, 0], atol=1e-9)
 
+        # A corroborated wrist is useful for that arm but cannot bridge a lost person.
+        actor = dict(frames[1]['observations'][0], joints=[dict(name='shoulder', x=20, y=20, score=.36),
+                                                        dict(name='wrist', x=20, y=30, score=.36)])
+        weak = dict(frames[1], observations=[actor])
+        supported = compile_observed_motion([frames[0], weak, frames[2]], rig,
+                      dict(root='shoulder', tip='wrist'), sample_mode='source-continuous',
+                      direction_support={1: {('root', 'tip')}})
+        proof = supported['observationEvidence']
+        self.assertEqual(proof[1]['supportedParentRotations'], ['root'])
+        self.assertEqual([row['interpolationBreakBefore'] for row in proof[1:]], ['uncertain-tracking']*2)
+        np.testing.assert_allclose(supported['frames'][1]['jointMatrices'][1][12:15], [0, 1, 0], atol=1e-9)
+
         # Switch to a second shot and retain its last exposure through an empty tail.
         for i, row in enumerate(frames):
             row.update(index=10+i, shotId=int(i>=2))
