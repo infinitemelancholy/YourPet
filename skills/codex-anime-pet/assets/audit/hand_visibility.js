@@ -1,4 +1,4 @@
-async () => {
+async facePoints => {
   // Instrument this review page only. Keep the player's skinning, alpha discard,
   // camera and depth test, including when a sleeve and hand share a material.
   const player = reviewPlayer
@@ -57,6 +57,7 @@ async () => {
   // around the forearm and any hair rigidly attached to the head.
   const point = hands[0].position.clone()
   const vertices = []
+  const eyes = []
   const roles = new Map()
   const parts = []
   function surface(bones, owns) {
@@ -99,6 +100,28 @@ async () => {
         vertices.push([mesh,i,positions[i]])
       }
       return positions[i]
+    }
+    // Locate each eye once in the front texture. Use the same skinned
+    // vertices as the contact audit, including on a single-piece body.
+    if (facePoints && ['head front','body front'].includes(mesh.material.name)) {
+      const uv = mesh.geometry.attributes.uv
+      const {width,height} = mesh.material.map.image
+      for (const k of [0,2]) {
+        const x = facePoints[k]/width, y = facePoints[k+1]/height
+        for (let i=0; i<index.length; i+=3) {
+          const a=index[i], b=index[i+1], c=index[i+2]
+          const ax=uv.getX(a), ay=uv.getY(a)
+          const bx=uv.getX(b)-ax, by=uv.getY(b)-ay
+          const cx=uv.getX(c)-ax, cy=uv.getY(c)-ay
+          const det=bx*cy-by*cx
+          if (!det) continue
+          const s=((x-ax)*cy-(y-ay)*cx)/det
+          const t=((y-ay)*bx-(x-ax)*by)/det
+          if (s<0 || t<0 || s+t>1) continue
+          eyes.push([vertex(a),vertex(b),vertex(c),s,t])
+          break
+        }
+      }
     }
     for (let i=0; i<index.length; i+=3) {
       const a=index[i], b=index[i+1], c=index[i+2]
@@ -218,6 +241,14 @@ async () => {
   const lengths = () => segments.map(([a,b]) =>
     a.getWorldPosition(a.position.clone()).distanceTo(b.getWorldPosition(b.position.clone())))
   const rest = lengths()
+  function aboveEyes() {
+    let level = 0
+    for (const [a,b,c,s,t] of eyes) {
+      point.copy(a).multiplyScalar(1-s-t).addScaledVector(b,s).addScaledVector(c,t)
+      level += point.project(player.camera).y*.5
+    }
+    return hands.map(hand=>hand.getWorldPosition(point).project(player.camera).y > level)
+  }
   window.reviewHands = async ({action, start, times}) => {
     if (start === 0 && action) await player.play(action)
     return times.map((t, i) => {
@@ -242,7 +273,8 @@ async () => {
         sleeves = [l/Math.max(1, fullL), r/Math.max(1, fullR)]
       }
       const [overlap,hit,crossings,face,body] = contacts()
-      return [left, right, leftMask, rightMask, edge, drift, overlap, hit, sleeves, crossings, face, body]
+      const raised = action && eyes.length===2 ? aboveEyes() : null
+      return [left, right, leftMask, rightMask, edge, drift, overlap, hit, sleeves, crossings, face, body, raised]
     })
   }
   return [width, gl.drawingBufferHeight]

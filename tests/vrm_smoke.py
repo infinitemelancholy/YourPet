@@ -166,7 +166,19 @@ def check_sleeve_fit(root, recipe, frames):
              '--action', 'reach', 'Reach', clip)
     original = pet(*build)
     video = dict(outfit='test', action='reach', frames=48, fps=30, terminalSampleSeconds=1.6)
-    report = chat_review.inspect(Path(original['path']), video)
+    # The rendered hand starts below the eyes. A weak wrist and a
+    # missing shoulder must stay out of the source comparison.
+    wrists = chat_review.WristReview()
+    start = {k: dict(y=y, score=1.) for k, y in
+             [('left_eye', 24), ('right_eye', 26), ('left_shoulder', 53),
+              ('left_wrist', 21), ('right_wrist', 19)]}
+    wrists.observe(.041, start, .45)
+    start['left_wrist']['score'] = .25
+    wrists.observe(.08, start, .45)
+    report = chat_review.inspect(Path(original['path']), video,
+                                 face=[55, 24, 73, 26, 64, 35, 4, 4, 4], wrists=wrists)
+    assert report['wristReview'] == dict(usable=[1, 0], aboveEyes=[1, 0], missed=[1, 0],
+                                         extra=[0, 0], firstReviewSeconds=1/30)
     unfitted = report['dance']
     # The lowered sleeve cuts the jacket before its centre line does.
     assert report['needsReview'] and unfitted['firstArmTorsoIntersectionSeconds'] == 0
@@ -182,7 +194,7 @@ def check_sleeve_fit(root, recipe, frames):
         page.evaluate((CLI.parents[1]/'assets/audit/hand_visibility.js').read_text('utf-8'))
         samples = page.evaluate('times=>reviewHands({action:"reach", start:0, times})',
                                 [i/video['fps'] for i in range(video['frames'])])
-        assert all(row[0] > 0 and row[5] < 1e-5 and not any(pair[0] for pair in row[9:])
+        assert all(row[0] > 0 and row[5] < 1e-5 and not any(pair[0] for pair in row[9:12])
                    for row in samples), samples
         # The palm alone can clear the head while the cuff is still inside it.
         # Compare midpoint depth with the head's front plane in fixture pixels.

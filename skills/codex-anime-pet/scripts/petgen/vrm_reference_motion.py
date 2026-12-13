@@ -92,7 +92,7 @@ def _prepare_row(row, index, image_size):
                 shoulder = (shoulder_left[axis] + shoulder_right[axis]) * .5
                 point[axis] = hip + fraction * (shoulder - hip)
             joints[virtual] = point
-    return {**row, 'observations': [{**person, 'joints': list(joints.values())}]}
+    return {**row, 'observations': [{**person, 'joints': list(joints.values())}]}, joints
 
 
 def _write_vrma(output, rig, times, locals_, source, travel=None):
@@ -295,7 +295,7 @@ def _direction_coverage(frames, directions, start, bones, breaks):
 
 
 def build_motion(observations, model, output, *, actor_track_id=None, selection=None,
-                 score_threshold=.45, broad_feet=False, stabilize=False, weight_shift=False):
+                 score_threshold=.45, broad_feet=False, stabilize=False, weight_shift=False, on_pose=None):
     """Retarget a numeric analyze-motion artifact; return source and coverage evidence.
 
     A review may specify {sourceFrameId: observationIndex}; null and absent
@@ -324,6 +324,7 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
     solved = {}
     directions = {}
     source_breaks = set()
+    start = float(frames[0]['ptsMs'])
     stabilize = stabilize or weight_shift
     for _, group in groupby(frames, key=lambda frame: frame['shotId']):
         chosen = []
@@ -349,7 +350,10 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
                 if actor_track_id is None and tracks and candidates[index].get('actorTrackId') not in tracks:
                     raise ValueError(f'Actor identity changed at {frame_id}; provide a reviewed selection')
             tracks[candidates[index].get('actorTrackId')] += 1
-            chosen.append(_prepare_row(row, index, (row['width'], row['height'])))
+            prepared, joints = _prepare_row(row, index, (row['width'], row['height']))
+            chosen.append(prepared)
+            if on_pose is not None:
+                on_pose((row['ptsMs']-start)/1000., joints, score_threshold)
 
         if not chosen:
             continue
@@ -400,7 +404,6 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
             solved[frame['sourceFrameId']] = pose, cut, shift
     if not solved:
         raise ValueError('No selected detected-person observations')
-    start = float(frames[0]['ptsMs'])
     terminal = float(frames[-1]['ptsMs']) + float(frames[-1]['durationMs'])
     source_times = np.array([(float(row['ptsMs']) - start) / 1000 for row in frames] + [(terminal - start) / 1000])
     if not np.isfinite(source_times).all() or np.any(np.diff(source_times.astype(np.float32)) <= 0):

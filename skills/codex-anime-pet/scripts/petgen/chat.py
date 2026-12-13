@@ -232,8 +232,9 @@ def render(root, observations, context, actor, mapping):
             if not face and context['expressions']:
                 raise ValueError('Could not place the expression sheet. Measure --face on the front cutout')
         image_model.build(recipe, model)
+        wrists = chat_review.WristReview()
         motion = build_motion(observations, model, raw, actor_track_id=actor, selection=mapping,
-                              broad_feet=True, weight_shift=True)
+                              broad_feet=True, weight_shift=True, on_pose=wrists.observe)
         models, actions = [('default', model)], [('dance','Dance',raw)]
         stage = vrm_library.build(work/'source', models, actions)
         fit = fit_motion(work/'source', stage['revision'], 'default', 'dance', fitted, front_contact=True)
@@ -247,12 +248,14 @@ def render(root, observations, context, actor, mapping):
         if mapping is not None:
             project.write_json(destination/'selection.json', mapping)
     video = export_video(library, revision, 'default', 'dance', destination/'dance.webm')
-    checks = chat_review.inspect(library/'releases'/revision, video)
+    checks = chat_review.inspect(library/'releases'/revision, video, face=context['face'], wrists=wrists)
     if context['face'] is None:
         checks.update(needsReview=True, faceReview='Check for a visible face and supply --face if present')
     if context['proportionsSource'] in ('sheet', 'template'):
         checks.update(needsReview=True, proportionsReview='Check the standing shape and supply --proportions')
     checks['renderNeedsReview'] = checks['needsReview']
+    if 'wristReview' in checks:
+        checks['needsReview'] |= checks['wristReview']['firstReviewSeconds'] is not None
     coverage = motion['directionCoverage']
     if coverage['firstReviewSeconds'] is not None:
         checks.update(needsReview=True, sourceReview=dict(firstReviewSeconds=coverage['firstReviewSeconds'],

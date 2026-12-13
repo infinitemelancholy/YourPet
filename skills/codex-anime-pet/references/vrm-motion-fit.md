@@ -37,6 +37,14 @@ On cutout models with a separate head, the fitter also measures the posed front 
 
 When loading a `torsoContour` outfit the player measures the resting sleeve and torso at several heights. It rotates each resting upper arm at the shoulder to leave room for breathing and sway. It computes this offset once per outfit load. The dance starts from the animation's own rotations. Check the transition back to idle and both profiles, especially on round bodies or flared sleeves.
 
+### Comparing raised wrists
+
+With a registered face, `from-chat` locates each eye on the front texture and follows the skinned triangle using [barycentric coordinates](https://github.com/mrdoob/three.js/blob/dev/src/math/Triangle.js). It compares the projected wrist joint to the midpoint between the eyes at the nearest exported pose. The time lookup includes the final sample at the end of the source clip.
+
+`checks.wristReview` counts original dancer observations in character-left, character-right order. `usable` requires in-frame eyes, wrist and same-side shoulder at or above the tracking threshold, with the shoulder below the eyes. Held frames and inferred wrist positions contribute no evidence. `aboveEyes` counts usable source samples with a raised wrist. `missed` counts those the render lost and `extra` counts the inverse. Either discrepancy flags the first affected output pose in `firstReviewSeconds`. This comparison can flag a motion for review while the artwork remains reusable. Inspect height and timing on both sides of the crossing. A wrist above the eyes may still fall short of an overhead reach.
+
+### Surface checks
+
 The chat review samples idle and dance separately. Each frame count below is a pair in character-left, character-right order. A frame with two contacts contributes to both sides. The first time is in seconds from the start of that mode.
 
 | Frame counts | First occurrence | What to inspect |

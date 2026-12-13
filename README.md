@@ -54,6 +54,8 @@ python scripts/pet.py from-chat --image "character.png" --video "dance.mp4"
 
 当 `needsReview` 为真时，从相应的 `firstReviewSeconds` 附近开始回看。`armHeadIntersectionFrames` 和 `armTorsoIntersectionFrames` 分别记录手掌或小臂与头部、衣身相交的帧数，按角色左、右两侧列出。对照原片看手掌、袖口和肘部能否连贯地抬起、贴脸和放下。连体角色的脸属于身体表面。详细判定范围见[动作拟合与检查说明](skills/codex-anime-pet/references/vrm-motion-fit.md)。
 
+生成器还会用眼睛的实际位置检查举手高度。`checks.wristReview` 按角色左、右手分别列出可比较的原片帧数 `usable`、手腕高过双眼中点的次数 `aboveEyes`、成品漏掉的次数 `missed` 和多举的次数 `extra`。这些数值按原片观测统计。一段连续举手通常占多帧。缺少清晰的手腕、同侧肩膀或双眼时，请结合原片追踪记录检查。先看 `firstReviewSeconds` 附近的原片和成品，再看手指、手腕与头顶的相对位置。
+
 `motion.directionCoverage.bones` 按原视频帧数列出每段手臂和腿的来源。两个端点都可靠时记为 `direct`，相邻帧支持的方向记为 `supported`，短缺口插值记为 `interpolated`，沿用先前或初始角度记为 `fallback`。四项之和加上未选中人物的 `motion.heldFrames` 等于原片帧数。镜头内连续缺少方向超过 100 毫秒或有人物缺帧时，`checks.sourceReview` 会标出首个复核时间。对照原片检查 `longestFallbackSeconds` 标记的区间，尤其是快速抬手、转身和脚部出画。只有视频追踪需要复核时，换舞仍可沿用检查通过的角色素材。
 
 完整的角色制作流程见[技能使用说明](skills/codex-anime-pet/SKILL.md)，浮窗的运行条件、安装和恢复步骤见[桌面宿主指南](skills/codex-anime-pet/references/codex-target.md)。

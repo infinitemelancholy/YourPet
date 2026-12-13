@@ -25,6 +25,8 @@ Use this path first for a new chibi pet with two attachments. Handle the interme
 
    Check the [skinned surface contacts](references/vrm-motion-fit.md) in both modes. For nonzero `armHeadIntersectionFrames` or `armTorsoIntersectionFrames`, inspect the indicated side around `firstArmHeadIntersectionSeconds` or `firstArmTorsoIntersectionSeconds`. Look at the cuff as well as the hand. Check the resting shoulders and elbows from both profiles after returning from the dance. A compact face can be part of the torso.
 
+   Compare the dancer's raised wrists with the fitted character at `checks.wristReview.firstReviewSeconds`. Report missed and extra above-eye samples separately, with the usable count for each hand. Check the full gesture, including the elbow, the fingertips and any intended reach above the crown. A cropped face or an occluded wrist can leave no comparable samples.
+
 ## Start or resume
 
 For a rigged VRM 1.0 model and a VRMA clip, run `python scripts/pet.py vrm-setup` once in the installed skill to build the player and offline motion fitter. Run `vrm-build` for a versioned local library. Pass its revision to `vrm-preview`, `vrm-window` (standalone Windows x64), or `vrm-export`. For the selected Codex pet, use `vrm-activate` and `vrm-native`. Read the library’s `host-status.json` for the loaded revision, outfit and model digest. Leave the host’s native chat, voice and activity controls intact. Use `vrm-rollback` to restore the previous revision. Apply new artwork on the existing UV layout with `vrm-retexture` before rebuilding a release. These commands can be run by any local shell-capable agent.

@@ -1,15 +1,52 @@
 """Check the generated mesh in desktop-sized playback before offering installation."""
+from bisect import bisect_left
 from statistics import median
 
 from .project import SKILL_ROOT
 from .vrm_part_review import OPEN_PLAYER, _review_page
 
 
-def inspect(base, video):
+class WristReview:
+    """Compare the selected dancer's direct wrist observations to rendered poses."""
+
+    def __init__(self):
+        self.observations = []
+
+    def observe(self, time, joints, threshold):
+        visible = {k: v['y'] for k, v in joints.items() if v['score'] >= threshold}
+        if 'left_eye' not in visible or 'right_eye' not in visible:
+            return
+        eye = (visible['left_eye'] + visible['right_eye']) / 2
+        for i, side in enumerate(('left', 'right')):
+            wrist = visible.get(side + '_wrist')
+            if wrist is not None and visible.get(side + '_shoulder', eye) > eye:
+                self.observations.append((time, i, wrist < eye))
+
+    def compare(self, times, poses):
+        usable, raised, missed, extra = [[0, 0] for _ in range(4)]
+        first = None
+        for time, side, high in self.observations:
+            # The export replaces its last regular sample with the terminal pose.
+            j = min(bisect_left(times, time), len(times)-1)
+            if j and time-times[j-1] < times[j]-time:
+                j -= 1
+            usable[side] += 1
+            raised[side] += high
+            if high != poses[j][side]:
+                counts = missed if high else extra
+                counts[side] += 1
+                if first is None:
+                    first = times[j]
+        return dict(usable=usable, aboveEyes=raised, missed=missed, extra=extra,
+                    firstReviewSeconds=first)
+
+
+def inspect(base, video, *, face=None, wrists=None):
     script = (SKILL_ROOT/'assets/audit/hand_visibility.js').read_text('utf-8')
     with _review_page(base) as page:
         page.evaluate(OPEN_PLAYER, video['outfit'])
-        size = page.evaluate(script)
+        size = page.evaluate(script, face)
+        clock, poses = [], []
         result = dict(size=size, needsReview=False)
         for mode, action, count, fps in [('idle', None, 300, 15),
                                          ('dance', video['action'], video['frames'], video['fps'])]:
@@ -32,7 +69,10 @@ def inspect(base, video):
                     times[-1] = video['terminalSampleSeconds']
                 rows = page.evaluate('q=>reviewHands(q)', dict(action=action, start=start, times=times))
                 for t, sample in zip(times, rows, strict=True):
-                    left, right, mask_l, mask_r, edge, delta, overlap, hit, sleeves, *arm_contacts = sample
+                    left, right, mask_l, mask_r, edge, delta, overlap, hit, sleeves, *arm_contacts, above = sample
+                    if above is not None:
+                        clock.append(t)
+                        poses.append(above)
                     if hit:
                         intersections += 1
                         if first_intersection is None:
@@ -68,4 +108,9 @@ def inspect(base, video):
                     first = next(i/fps for i, values in enumerate(forearms) if min(values) < .2)
                     result[mode]['firstReviewSeconds'] = first
             result['needsReview'] |= first is not None
+        if wrists is not None and face is not None:
+            if poses:
+                result['wristReview'] = wrists.compare(clock, poses)
+            else:
+                result.update(needsReview=True, faceReview='Check the eye locations on the front texture')
     return result
