@@ -29,7 +29,11 @@ Review the silhouette from the front, in profile and during a full turn. Check t
 
 ## Front panels and sleeves
 
-A visible hand can emerge through a stationary coat. For [registered front panels](vrm-image-model.md), the builder stores the outer radius about the chest and six widths along each forearm in the model's `petgenSleeveFit` extras. The fitter moves the two links around that volume in chest space. It keeps the elbow from passing the wrist during correction and restores both segment lengths. This assumes a front-facing gesture and open sides. Check reaches behind the back separately. The chat templates measure merged cutouts automatically. They use front depth between shoulder and wrist, together with shoulder span, to avoid treating a wide skirt or tail as the chest. A round body keeps its original socket positions. The humanoid template moves the painted arm and its joints forward together. Neither template lengthens the limbs.
+A visible hand can emerge through a stationary coat. For [registered front panels](vrm-image-model.md), the builder stores a torso scale and six widths along each forearm in the model's `petgenSleeveFit` extras. The chat templates measure these from the cutouts automatically.
+
+When a single cutout includes the shirt and hem, the builder sets `torsoContour`. At each sampled pose the fitter measures the skinned torso from the front and sides at different heights. It allows space for the sleeve at each point along the forearm, including the top and bottom of a tilted cuff. Separately registered panels and older models retain their measured radius up to the shoulder, so a short cape keeps room for the upper arm. Rebuild older cutout models to use the contour.
+
+The solver moves the arm forward and around the nearer flank while preserving the bend and both segment lengths. Check the sleeve edges, elbow and wrist during lifts and fast turns. This method assumes a front-facing gesture and open sides. Check reaches behind the back separately.
 
 The chat review reports `forearmCrossingFrames` for left and right, plus `firstForearmCrossingSeconds`. The check intersects the distal 80% of the elbow-to-wrist segment with triangles carried by the torso. It skips the blended seam at the elbow. Inspect hits from the front and the side, including round bodies and intentionally tucked arms. The segment test can miss shallow contact with the outside of a sleeve. Watch the full reach, return and idle loop before activation.
 

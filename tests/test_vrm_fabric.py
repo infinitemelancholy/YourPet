@@ -23,6 +23,7 @@ def test_front_panel_uses_each_sleeves_flare_and_excludes_the_hand():
     parts[0]['sleeveClearance'] = True
     fit = sleeve_clearance(parts, regions, rest, .01)
     assert fit['radius'] == pytest.approx(.05)
+    assert not fit.get('torsoContour')
     left, right = fit['arms']
     assert max(left) == pytest.approx(.025)
     assert max(right) == pytest.approx(.015)
@@ -41,6 +42,7 @@ def test_sheet_clearance_uses_chest_depth_and_ignores_tail_and_hem():
         regions.append({'positions': np.array([[x, 2., 1.], [x, 5., .6]])})
     fit = sleeve_clearance(parts, regions, rest, .1)
     assert fit['radius'] == pytest.approx(.4)
+    assert fit['torsoContour']
     assert fit['arms'][0] == fit['arms'][1]
 
 

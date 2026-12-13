@@ -89,6 +89,72 @@ clearance => {
       return w.z>=-height*.025 ? delta : 0
     })
   }
+  // Measure the posed shirt at several heights. Each row stores the outer
+  // planes from the front to either flank in chest space. A wide hem then
+  // constrains a lowered cuff without pushing a raised elbow away from the neck.
+  const rows = 96, step = height/rows
+  const normals = Array.from({length:13}, (_,j) => {
+    const angle = j*Math.PI/24
+    return [Math.sin(angle), Math.cos(angle)]
+  })
+  const stride = normals.length
+  const torso = new Float32Array(2*rows*stride)
+  function measureTorso() {
+    axes.copy(chest.matrixWorld).invert()
+    torso.fill(-Infinity)
+    for (const [mesh,i] of surfaces[0]) {
+      const p = mesh.getVertexPosition(i,point).applyMatrix4(mesh.matrixWorld).applyMatrix4(axes)
+      const row = Math.floor(p.y/step + rows*.5)
+      if (row<0 || row>=rows) continue
+      for (let j=0; j<stride; j++) {
+        const [nx,nz] = normals[j]
+        const offset = 2*(row*stride+j)
+        torso[offset] = Math.max(torso[offset], nz*p.z-nx*p.x)
+        torso[offset+1] = Math.max(torso[offset+1], nz*p.z+nx*p.x)
+      }
+    }
+  }
+  // Expand each measured section by the local sleeve radius. Include nearby
+  // heights because the rim of a tilted cuff can touch a different row first.
+  const bands = clearance?.torsoContour && clearance.arms.map(radii => radii.map(r => {
+    const radius = r+size
+    const offsets = Array.from({length:Math.ceil(radius/step)+1}, (_,k) => {
+      const dy = Math.max(0,k-.5)*step
+      return dy<radius ? Math.sqrt(radius*radius-dy*dy) : -Infinity
+    })
+    return {offsets, planes:new Float32Array(rows*stride)}
+  }))
+  function expandSleeve(side, outward) {
+    for (const {offsets,planes} of bands[side]) {
+      planes.fill(-Infinity)
+      const span = offsets.length-1
+      for (let y=0; y<rows; y++) {
+        for (let other=Math.max(0,y-span); other<=Math.min(rows-1,y+span); other++) {
+          const amount = offsets[Math.abs(y-other)]
+          for (let j=0; j<stride; j++) {
+            const value = torso[2*(other*stride+j)+(outward>0 ? 1 : 0)]
+            const index = y*stride+j
+            planes[index] = Math.max(planes[index], value+amount)
+          }
+        }
+      }
+    }
+  }
+  function sleeveTravel(probe, direction, outward, planes) {
+    const y = Math.min(rows-1, Math.max(0,probe.y/step+rows*.5-.5))
+    const lo = Math.floor(y), hi = Math.ceil(y)
+    let distance = Infinity
+    for (let j=0; j<stride; j++) {
+      const [nx,nz] = normals[j]
+      const a = planes[lo*stride+j], b = planes[hi*stride+j]
+      if (!Number.isFinite(a) || !Number.isFinite(b)) return 0
+      const gap = a+(b-a)*(y-lo)-nx*probe.x*outward-nz*probe.z
+      if (gap<=0) return 0
+      const closing = nx*direction.x*outward+nz*direction.z
+      if (closing>0) distance = Math.min(distance,gap/closing)
+    }
+    return distance
+  }
   // Project each sleeve section out of the chest in torso-local coordinates.
   // Keep room for the lining behind the elbow. Each pass restores both link
   // lengths, so a wide cuff cannot stretch the skeleton to reach a target.
@@ -100,6 +166,7 @@ clearance => {
     const elbow = joint.clone().add(shoulder).applyMatrix4(inv)
     const wrist = end.clone().add(shoulder).applyMatrix4(inv)
     const outward = Math.sign(origin.x)
+    if (bands) expandSleeve(side, outward)
     const forearm = wrist.clone().sub(elbow).normalize()
     const change = point.clone(), probe = point.clone()
     for (let pass=0; pass<32; pass++) {
@@ -112,12 +179,19 @@ clearance => {
           wrist.z += behind*t
           probe.lerpVectors(elbow, wrist, t)
         }
-        const gap = radius + radii[i] - Math.hypot(probe.x, probe.z)
+        let gap
+        if (bands) {
+          // Spend reach on depth first, sliding outward near the flank.
+          const flank = Math.min(1,Math.max(0,outward*probe.x/radius))
+          change.set(outward*flank*flank,0,1+Math.max(0,probe.z/radius)).normalize()
+          gap = sleeveTravel(probe,change,outward,bands[side][i].planes)
+        } else {
+          // Separately registered panels reserve space up to the shoulder.
+          gap = radius + radii[i] - Math.hypot(probe.x, probe.z)
+          const flank = Math.min(1, Math.max(0, outward*probe.x/(.9*radius)))
+          change.set(outward*flank, 0, Math.max(.08, 1-flank+probe.z/radius)).normalize()
+        }
         if (gap<=0) continue
-        // Slide along the near flank on the outside. Across the centreline
-        // preserve the gesture by sending the forearm forward instead.
-        const flank = Math.min(1, Math.max(0, outward*probe.x/(.9*radius)))
-        change.set(outward*flank, 0, Math.max(.08, 1-flank+probe.z/radius)).normalize()
         const amount = gap/((1-t)**2 + t**2)
         elbow.addScaledVector(change, (1-t)*amount)
         wrist.addScaledVector(change, t*amount)
@@ -222,6 +296,7 @@ clearance => {
       arms.forEach((chain,i)=>chain[2].quaternion.copy(saved[i]))
       return probes
     }
+    if (bands) measureTorso()
     facing.set(0,0,1).transformDirection(chest.matrixWorld)
     const saved=arms.map(chain=>chain.map(b=>b.quaternion.clone().normalize()))
     arms.forEach((arm,side)=>apply(arm,distances[i][side],side))

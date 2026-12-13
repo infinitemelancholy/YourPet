@@ -136,6 +136,37 @@ def check_foot_contact(base):
         assert any(0 < overlap < .2 and hit for overlap, hit in samples), samples
 
 
+def check_sleeve_fit(root, recipe, frames):
+    """A downward reach across a jacket must keep its wrist and both bone lengths."""
+    from petgen.vrm_part_review import OPEN_PLAYER, _review_page
+
+    recipe['parts'][1].update(sleeveClearance=True, thickness=.19, surface='cutout',
+                              crop=[49, 44, 79, 85], placement=[49, 44, 30, 41])
+    parts, model = root/'coat.json', root/'coat.vrm'
+    parts.write_text(json.dumps(recipe))
+    pet('image-model', '--parts', parts, '--output', model)
+    for row, x in zip(frames, (92, 80, 66, 80, 92)):
+        points = {joint['name']:joint for joint in row['observations'][0]['joints']}
+        points['left_elbow'].update(x=80, y=69)
+        points['left_wrist'].update(x=x, y=72)
+    observations, clip = root/'reach.json', root/'reach.vrma'
+    observations.write_text(json.dumps(dict(schema='petgen-motion-reference-v1', frames=frames)))
+    pet('vrm-reference-motion', '--observations', observations, '--model', model, '--output', clip)
+    build = ('vrm-build', '--library', root/'library', '--model', 'test', model,
+             '--action', 'reach', 'Reach', clip)
+    original = pet(*build)
+    output = root/'reach-fit.vrma'
+    pet('vrm-fit-motion', '--library', root/'library', '--revision', original['revision'],
+        '--outfit', 'test', '--action', 'reach', '--front-contact', '--output', output)
+    fitted = pet(*build, '--fit', 'test', 'reach', output)
+    with _review_page(Path(fitted['path'])) as page:
+        page.evaluate(OPEN_PLAYER, 'test')
+        page.evaluate((CLI.parents[1]/'assets/audit/hand_visibility.js').read_text('utf-8'))
+        samples = page.evaluate('times=>reviewHands({action:"reach", start:0, times})',
+                                [i/30 for i in range(31)])
+        assert all(row[0] > 0 and not row[9][0] and row[5] < 1e-5 for row in samples), samples
+
+
 def run(root):
     # The six labels give each rigid or articulated region its own visible pixels.
     owners = np.zeros((128, 128), np.uint8)
@@ -211,6 +242,7 @@ def run(root):
     masks = np.frombuffer(planes, np.uint8).reshape(12, 256, 256) > 127
     assert masks.any(axis=(1, 2)).all() and not masks.all(axis=(1, 2)).any()
     assert np.any(masks[0] != masks[5]), 'No visible motion in the rendered alpha channel'
+    check_sleeve_fit(root, recipe, frames)
     print(release['revision'], video['frames'], 'frames with moving silhouette')
 
 

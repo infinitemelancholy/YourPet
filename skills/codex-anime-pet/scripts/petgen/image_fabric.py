@@ -29,7 +29,8 @@ def sleeve_clearance(parts, regions, rest, meters):
     if not panels:
         return None
     torso = np.concatenate(panels) - rest['chest']
-    if any(p.get('sleeveClearance') and p.get('surface') == 'cutout' for p in parts):
+    contour = any(p.get('sleeveClearance') and p.get('surface') == 'cutout' for p in parts)
+    if contour:
         # A sheet carries the chest, flared hem and side attachments together.
         # Limit its envelope to the depth in reach and the shoulder sockets.
         shoulders = [rest[side+'UpperArm']-rest['chest'] for side in ('left','right')]
@@ -60,7 +61,10 @@ def sleeve_clearance(parts, regions, rest, meters):
             raise ValueError(f'No sleeve cross sections between {lower} and the wrist')
         profile = np.interp(stations, stations[measured], radii[measured])
         arms.append((meters * (profile + .05*np.linalg.norm(axis))).tolist())
-    return dict(radius=float(meters*radius), arms=arms)
+    fit = dict(radius=float(meters*radius), arms=arms)
+    if contour:
+        fit['torsoContour'] = True
+    return fit
 
 
 def build_fabric(grid, normal_hint, outside, lining, support, *, fabric_pixels=None, lining_pixels=None,
