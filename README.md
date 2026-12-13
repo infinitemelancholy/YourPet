@@ -3,7 +3,7 @@
 [![Windows checks](https://github.com/infinitemelancholy/YourPet/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/infinitemelancholy/YourPet/actions/workflows/verify.yml)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Turn a portrait or illustration and a video into a **3D desktop pet** in Codex. YourPet builds a chibi character with a hand-drawn look, then maps the performer's gestures, expressions and dance steps onto its skeleton.
+Turn character photos or illustrations and a video into a **3D desktop pet** in Codex. YourPet builds a chibi character with a hand-drawn look, then maps the performer's gestures, expressions and dance steps onto its skeleton.
 
 Preview the character from any angle, change outfits, or export a transparent **1080p 60 fps WebM**. Already have a rigged character? [Import a VRM](skills/yourpet/references/quickstart.md#import-a-vrm).
 
@@ -20,7 +20,7 @@ python "$source/scripts/install_skill.py" --source "$source"
 
 ## Create a pet
 
-Open a new Codex chat, attach a character image and a video, and try this prompt.
+Open a new Codex chat, attach front, back and side views of your character and an action video. A single portrait also works.
 
 > $yourpet Keep the freckles, braids and jacket. Follow the head tilt and wink in the clip. Show me the desktop preview and export a transparent video.
 

@@ -11,10 +11,24 @@ from petgen import project, sheet_model, wardrobe
 from petgen.chat import _previous_artwork
 from petgen.face_landmarks import locate
 from petgen.face_topology import eyelids
-from petgen.sheet_proportions import _compact, _hair, _visible_tip
+from petgen.sheet_proportions import _compact, _hair, _visible_tip, view_sections
 
 
 class ChatArtworkTest(unittest.TestCase):
+    def test_matching_profile_is_measured_in_figure_units(self):
+        with TemporaryDirectory() as tmp:
+            views = {}
+            for key, scale, width in [('front', 1, 80), ('back', 2, 80), ('side', 3, 64)]:
+                mask = np.zeros((260, 160, 4), dtype=np.uint8)
+                mask[20:205, 22:22+width] = 255
+                mask[205:220, 50:70] = 255
+                views[key] = Path(tmp)/(key+'.png')
+                Image.fromarray(mask.repeat(scale, 0).repeat(scale, 1)).save(views[key])
+            fit = view_sections(views, .33)
+            self.assertAlmostEqual(fit['headRatio'], .8)
+            self.assertAlmostEqual(fit['depth'][45], .32)
+            self.assertAlmostEqual(fit['width'][45], .4)
+
     def test_new_sleeves_fit_the_character_without_moving_the_face_or_hands(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -48,12 +62,17 @@ class ChatArtworkTest(unittest.TestCase):
                     start = x + row//4
                     cloth[row+184, start:start+45] = (80, 20, 30, 255)
             Image.fromarray(cloth).save(look/'coat.png')
+            profile = cloth.copy()
+            profile[:, 270:] = 0
+            Image.fromarray(profile).save(look/'profile.png')
             result = sheet_model.register(look/'coat.png', look/'parts.json', hem=.84,
-                                          identity=identity, workspace=look)
+                                          identity=identity, workspace=look, profiles=look/'profile.png')
             old = {p['id']:p for p in base['parts']}
             new = {p['id']:p for p in result['parts']}
             self.assertEqual(result['joints'], base['joints'])
             self.assertEqual(new['head']['crop'], old['head']['crop'])
+            self.assertNotIn('sideCrop', new['head'])
+            self.assertEqual(new['outfit']['sideCrop'], [20, 10, 200, 165])
             self.assertEqual(new['hair']['placement'], old['hair']['placement'])
             self.assertTrue(Path(result['front']).is_file())
             self.assertNotEqual(new['head']['png'], new['outfit']['png'])
@@ -136,16 +155,19 @@ class ChatArtworkTest(unittest.TestCase):
                 Image.new('RGB', (32, 32), colour).save(base/(name+'.png'))
             digest = project.sha256(base/'source.png')
 
-            def completed(suffix, shape, review=False, side=False):
+            def completed(suffix, shape, review=False, side=False, angle=None):
                 root = base/(digest[:16]+'-'+suffix)
                 project.create_project(root)
                 src = project.import_reference(root, base/'source.png')
+                views = {angle: project.import_reference(root, base/'side.png')['id']} if angle else {}
                 sheet = project.import_reference(root, base/'parts.png', role='surface', origin='generated',
-                                                 references=[src['id']], receipt='chat-cutouts-v1')
+                                                 references=[src['id'], *views.values()], receipt='chat-cutouts-v1')
                 paint = project.import_reference(root, base/'face.png', role='surface', origin='generated',
                                                  references=[sheet['id']], receipt='chat-expressions-v1')
                 prefs = dict(sheet=sheet['id'], paint=paint['id'], body='compact',
                              proportions=shape, face=None, revision='one', actor='previous-video')
+                if angle:
+                    prefs['sourceViews'] = views
                 if side:
                     parent = sheet if side == 'matched' else src
                     profile = project.import_reference(root, base/'side.png', role='surface', origin='generated',
@@ -181,3 +203,8 @@ class ChatArtworkTest(unittest.TestCase):
             design, _, _, _, profiles = _previous_artwork(base, digest, 'humanoid')
             self.assertEqual(design['profiles'], project.sha256(base/'side.png'))
             self.assertEqual(project.sha256(profiles), design['profiles'])
+            completed('more-views', original, side='matched', angle='back')
+            extra = project.sha256(base/'side.png')
+            self.assertIsNone(_previous_artwork(base, digest, 'humanoid', {'side': extra}))
+            prior = _previous_artwork(base, digest, 'humanoid', {'back': extra})
+            self.assertEqual(prior[1].name, digest[:16]+'-more-views')

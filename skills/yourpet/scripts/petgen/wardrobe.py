@@ -19,16 +19,16 @@ def character(workspace):
     return dict(revision=prefs['revision'], face=prefs['face'], proportions=prefs['proportions'],
                 joints=base['joints'], imageSize=base['imageSize'],
                 parts=[p for p in base['parts'] if p['id'] in ('head', 'hair', 'leftPalm', 'rightPalm')],
-                source=root / refs[sheet['references'][0]]['path'], sheet=root / sheet['path'],
+                sources=[root / refs[key]['path'] for key in sheet['references']], sheet=root / sheet['path'],
                 profiles=root / refs[prefs['profiles']]['path'] if prefs.get('profiles') else None,
                 paint=root / refs[prefs['paint']]['path'] if prefs.get('paint') else None)
 
 
 def freeze(root, base):
     """Import the shared art so removing an old project cannot break a new outfit."""
-    source = project.import_reference(root, base['source'], role='source')
+    sources = [project.import_reference(root, path, role='source')['id'] for path in base['sources']]
     sheet = project.import_reference(root, base['sheet'], role='surface', origin='generated',
-                                     receipt='chat-cutouts-v1', references=[source['id']])
+                                     receipt='chat-cutouts-v1', references=sources)
     inputs = {'sheet': sheet['path']}
     for key, receipt in [('profiles', 'chat-profiles-v1'), ('paint', 'chat-expressions-v1')]:
         if base[key]:

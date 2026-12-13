@@ -1,3 +1,5 @@
+If several views are supplied, use the front for facial identity and closures, the back for the hair, seams and rear accessories, and the profile for silhouette and depth. Keep details on their original side.
+
 Draw a square transparent PNG with four independent cutouts in two rows of two. Use the supplied character picture and the matching front and back cutout sheet. Every part faces left in a strict 90-degree side view. Match the original palette, fine ink, seams and cel shading. Preserve the relative heights of the features within each part. Enlarge each part separately to fill its cell. Keep clear transparent space between the rows and columns. Omit guides, labels, cast shadows and borders.
 
 - Upper left. Show the head from crown to chin, including short hair, ears and the original headwear. Leave the skin blank where the rig supplies the eyes and mouth. Leave out long hair, neck and loose projecting tufts.

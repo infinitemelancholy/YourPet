@@ -16,19 +16,21 @@ python $pet vrm-setup
 
 ## From chat attachments
 
-Attach a portrait or illustration and an action clip. Name the performer if several people appear. Keep the original video timing. A head-and-shoulders shot works for a wink. For a hand touching the face, show the approach and release. A dance needs both feet in view, including during turns.
+Attach front, back and profile photos or drawings of the same character, plus an action clip. Full-length views in the same standing pose work best. Name the performer if several people appear. Keep the original video timing. A head-and-shoulders shot works for a wink. For a hand touching the face, show the approach and release. A dance needs both feet in view, including during turns.
 
-Codex uses the original image to plan the skeleton, prepare the [parts](chat-sheet.md) and [side views](chat-profiles.md), and inspect the result. The generator builds a skinned VRM with separate meshes for features such as eyelids, locks, cuffs and shoes. A portrait supplies little information about the body. Compare inferred proportions and hidden surfaces with the design you want.
+Codex uses the references to plan the skeleton, prepare the [parts](chat-sheet.md) and [side views](chat-profiles.md), and inspect the result. The generator builds a skinned VRM with separate meshes for features such as eyelids, locks, cuffs and shoes. A portrait supplies little information about the body. Compare inferred proportions and hidden surfaces with the design you want.
 
 ## Run the commands directly
 
 The CLI returns JSON. Keep the PowerShell variables from setup. Substitute actual input files. When using the CLI outside chat, prepare the artwork returned in the request yourself.
 
 ```powershell
-$pair = @('--image', 'portrait.png', '--video', 'gesture.mp4')
+$pair = @('--image', 'front.png', '--back', 'back.png', '--side', 'side.png', '--video', 'gesture.mp4')
 $request = python $pet from-chat @pair | ConvertFrom-Json
 $request.status
 ```
+
+Use `--image` for the front view. Omit `--back` or `--side` for missing angles. The `views` field lists the original references. With a usable standing profile, `viewFit` reports `measured` for a new humanoid. The model uses silhouette widths for skull depth and the curve of long hair over clothing. When the figure cannot be isolated, `artwork` means the generated cutouts supply the shape. Check both profiles before activation.
 
 | Status | Next step |
 | --- | --- |
@@ -51,13 +53,13 @@ Review the original and rendered clip at matching times. Check the indicated eye
 
 ## Change clothes
 
-In the same conversation, ask Codex to keep the reviewed character and change the outfit. The original head, hair, headwear, expressions, hands and joints stay with the character. A [six-piece outfit sheet](chat-outfit.md) supplies front and back garment panels, sleeves and legs. Hair can drape differently over the new clothes.
+In the same conversation, ask Codex to keep the reviewed character and change the outfit. The original head, hair, headwear, expressions, hands and joints stay with the character. A [six-piece outfit sheet](chat-outfit.md) supplies front and back garment panels, sleeves and legs. For the [outfit profile](chat-outfit-profiles.md), draw only the dressed torso, sleeve and leg. Hair can drape differently over the new clothes.
 
 ```powershell
 $change = @('--image', 'new-coat.png', '--video', 'gesture.mp4', '--workspace', 'winter')
 $request = python $pet from-chat @change --outfit-of $result.workspace | ConvertFrom-Json
 # Prepare the six pieces using the returned pose and outfit prompt.
-$winter = python $pet from-chat @change --sheet 'coat-pieces.png' | ConvertFrom-Json
+$winter = python $pet from-chat @change --sheet 'coat-pieces.png' --profiles 'coat-profile.png' | ConvertFrom-Json
 ```
 
 Give each outfit a separate workspace. Use the original portrait for a text-described costume. To adjust the hem, change the middle value of the original three `--proportions` numbers. Check the cuffs, shoulders and moving skirt. A different hairstyle or headpiece needs its own artwork.

@@ -8,7 +8,7 @@ from scipy.ndimage import find_objects, label
 from .project import write_json
 
 
-def cutouts(sheet, top_count=4, bottom_count=4):
+def cutouts(sheet, top_count=4, bottom_count=4, *, optional_head=False):
     with Image.open(sheet) as image:
         if 'A' not in image.getbands():
             raise ValueError('The cutout sheet needs transparent space around the pieces')
@@ -22,6 +22,8 @@ def cutouts(sheet, top_count=4, bottom_count=4):
             continue
         y, x = box
         pieces.append([x.start, y.start, x.stop, y.stop])
+    if optional_head and len(pieces) == top_count+bottom_count-1:
+        top_count -= 1
     if len(pieces) != top_count+bottom_count:
         raise ValueError(f'Expected {top_count+bottom_count} separated cutouts, found {len(pieces)}. Review the transparent sheet')
     pieces.sort(key=lambda b: b[1] + b[3])
@@ -60,7 +62,7 @@ def humanoid_skeleton(chin, half=90., socket_depth=0.):
 
 
 def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None, profiles=None,
-             identity=None, workspace=None):
+             identity=None, workspace=None, sections=None):
     """Use normalized top-to-sole landmarks, independent of the sheet's cell sizes."""
     if not (.21 <= chin <= .47 and chin + .16 <= hem <= .99 and .15 <= hair <= 1.):
         raise ValueError('Check the normalized chin, garment hem and hair-tip landmarks')
@@ -69,9 +71,12 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None, profile
     front, rear, *limbs = boxes[-6:]
     profiles_by_part = {}
     if profiles:
-        _, (profile_head, garment, sleeve, boot) = cutouts(profiles, 2, 2)
-        profiles_by_part = dict(head=profile_head, outfit=garment, leftArm=sleeve, rightArm=sleeve,
+        _, sides = cutouts(profiles, 2, 2, optional_head=bool(identity))
+        garment, sleeve, boot = sides[-3:]
+        profiles_by_part = dict(outfit=garment, leftArm=sleeve, rightArm=sleeve,
                                 leftLeg=boot, rightLeg=boot)
+        if not identity:
+            profiles_by_part['head'] = sides[0]
     # Use the central run of the head and garment, excluding projecting ears and tails.
     def section(box, at):
         x, y, end, bottom = box
@@ -242,8 +247,17 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None, profile
                 break
         rear_head = [*locks[:3], y+cap]
     sx = face/face_width
+    depth = face*(.76 if long_hair else .85)
+    measured = face*sections['headRatio'] if sections else depth
+    if long_hair:
+        # A second solid covers the back of the skull. The observed span
+        # includes that hair as well as the cranium.
+        measured = depth+.56*(measured-depth)
+    # Grow the cranium behind the eyes. Preserve the original reach to the face.
     skull = solid('head', head, ['head'], center-head_x*sx, 0., (head[2]-head[0])*sx, head_height,
-                  18., face*(.76 if long_hair else .85), back=rear_head)
+                  18.+.5*(depth-measured), measured, back=rear_head)
+    if sections:
+        skull['fitSections'] = True
     if long_hair:
         crown_x, crown = section(locks, .55*nape[0] if nape else min(.49, chin*.55/hair))
         sx = min(face*1.08/crown, face*2.30/(locks[2]-locks[0]))
@@ -251,6 +265,8 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None, profile
                         hair_height, -face*.23, face*.48,
                         profile=[[0,.05,.65],[.32,0,1],[.7,-.045,.63],[1,-.048,.4]])
         strands['drapeOver'] = 'outfit'
+        if sections:
+            strands['viewSections'] = dict(sections, crownDepth=(measured-depth)/1000)
         if nape:
             strands['nape'] = nape
         # Continue the illustrated crown across the temple seam even if

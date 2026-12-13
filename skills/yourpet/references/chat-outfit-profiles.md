@@ -1,0 +1,3 @@
+Use the supplied costume references and the approved six cutouts. Draw three isolated pieces on one transparent canvas. Use a strict left-facing profile, matching the front and back fabric, length, seams, motifs and colours. Preserve the proportions within each piece. Leave clear gutters between pieces and rows.
+
+Place the sleeveless dressed torso from collar to hem alone in the upper row. Show the fabric behind the arm. In the lower row put one straight sleeve from shoulder to wrist on the left and one leg from thigh through shoe on the right. Point the toe left. Omit the head, hair, hands, labels, guides and shadows.

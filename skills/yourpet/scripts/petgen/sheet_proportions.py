@@ -130,6 +130,28 @@ def initial_chin(reference):
     return round(body[0], 3) if body else .34
 
 
+def view_sections(views, chin):
+    """Measure silhouette spans in standing-height units, independent of canvas padding."""
+    profiles = {}
+    rows = np.linspace(0, 1, 101)
+    for angle in ('back', 'side'):
+        figure = _figure(views.get(angle, views['front']), None)
+        if figure is None:
+            return None
+        _, mask = figure
+        h, w = mask.shape
+        span = (w - mask.argmax(axis=1) - mask[:, ::-1].argmax(axis=1)) / h
+        # Close-ups have no ankle region. Their paint is still useful, but a
+        # shoulder-to-crown crop would give an oversized depth measurement.
+        if _band(span, .89, .96) > .38:
+            return None
+        profiles[angle] = np.interp(rows, np.arange(h)/(h-1), gaussian_filter1d(span, .012*h))
+    upper = (rows >= chin*.32) & (rows <= chin*.62)
+    ratio = np.median(profiles['side'][upper] / profiles['back'][upper])
+    return dict(headRatio=round(float(np.clip(ratio, .68, 1.08)), 4),
+                width=profiles['back'].round(5).tolist(), depth=profiles['side'].round(5).tolist())
+
+
 def _humanoid(image, solid, outfit):
     body = _standing(image)
     if body is None:

@@ -1,4 +1,4 @@
-"""Run the two-attachment chat workflow. Codex supplies intermediate art locally."""
+"""Build a pet from character views and a video. Codex supplies intermediate art locally."""
 from collections import Counter
 import json
 from math import hypot
@@ -62,8 +62,8 @@ def _foreground_track(frames):
     return track, {row['sourceFrameId']: point[0] for row, point in zip(frames, path, strict=True)}
 
 
-def _previous_artwork(projects, image_id, body):
-    """Find a single consistent design for this exact image across completed dance projects."""
+def _previous_artwork(projects, image_id, body, angles=None):
+    """Reuse a design only for the same ordered views, even across different actions."""
     design = None
     for settings in sorted(projects.glob(image_id[:16] + '-*/chat.json')):
         folder = settings.parent
@@ -79,7 +79,10 @@ def _previous_artwork(projects, image_id, body):
         _, doc = project.load_project(folder)
         refs = {r['id']: r for r in doc['references']}
         sheet = refs[saved['sheet']]
-        if sheet['toolReceipt'] != 'chat-cutouts-v1' or len(sheet['references']) != 1:
+        views = saved.get('sourceViews', {})
+        if {k: refs[v]['sha256'] for k, v in views.items()} != (angles or {}):
+            continue
+        if sheet['toolReceipt'] != 'chat-cutouts-v1' or not sheet['references'] or sheet['references'][1:] != list(views.values()):
             continue
         source = refs[sheet['references'][0]]
         if source['role'] != 'character' or source['sha256'] != image_id:
@@ -97,14 +100,17 @@ def _previous_artwork(projects, image_id, body):
     return design
 
 
-def run(image, video, *, workspace=None, sheet=None, profiles=None, body=None, face=None, expressions=None,
+def run(image, video, *, back=None, side=None, workspace=None, sheet=None, profiles=None, body=None, face=None, expressions=None,
         proportions=None, actor=None, selection=None, outfit_of=None):
     from .motion_reference import analyze_project_motion
     from . import wardrobe
 
     image_id = project.sha256(image)
     video_id = project.sha256(video)
+    supplied = {k: v for k, v in [('back', back), ('side', side)] if v}
+    angles = {k: project.sha256(v) for k, v in supplied.items()}
     key = image_id[:16] + '-' + video_id[:16]
+    key += ''.join('-'+k[0]+v[:16] for k, v in angles.items())
     base = wardrobe.character(outfit_of) if outfit_of else None
     if base:
         key += '-outfit-' + base['revision']
@@ -124,16 +130,34 @@ def run(image, video, *, workspace=None, sheet=None, profiles=None, body=None, f
                 raise ValueError('An outfit inherits the humanoid body, face and expressions from its character')
             if proportions and proportions[::2] != fixed['proportions'][::2]:
                 raise ValueError('An outfit can change only the hem in --proportions')
+        views = saved.get('sourceViews', {})
+        refs = {r['id']: r for r in doc['references']}
+        if views:
+            stored = {k: refs[v]['sha256'] for k, v in views.items()}
+            if angles and angles != stored:
+                raise ValueError('These character views belong in a new workspace')
+            angles = stored
+        elif angles and saved:
+            raise ValueError('Choose a fresh workspace when adding character views')
         for kind, digest in (('character', image_id), ('motion', video_id)):
-            if any(r['role'] == kind and r['origin'] in ('uploaded', 'linked') and r['sha256'] != digest
+            if any(r['role'] == kind and r['origin'] in ('uploaded', 'linked')
+                   and r['id'] not in views.values() and r['sha256'] != digest
                    for r in doc['references']):
-                raise ValueError('This workspace belongs to another pair of attachments')
+                raise ValueError('This workspace belongs to different attachments')
         art = project.import_reference(root, image, role='character')
         clip = project.import_reference(root, video, role='motion')
         context = dict(workspace=str(root), image=str(root/art['path']), video=str(root/clip['path']))
+        if supplied and not views:
+            for angle, path in supplied.items():
+                view = project.import_reference(root, path, role='character')
+                views[angle] = view['id']
+                refs[view['id']] = view
+        sources = [art['id'], *views.values()]
+        context['views'] = dict(front=context['image'], **{k: str(root/refs[v]['path']) for k, v in views.items()})
         if base and not identity:
             identity = wardrobe.freeze(root, base)
-            project.write_json(settings, dict(identity=identity))
+        if not saved and (views or identity):
+            project.write_json(settings, dict(sourceViews=views, identity=identity))
         if identity:
             context['characterRevision'] = identity['revision']
         analysis = root/'motion'/video_id
@@ -155,7 +179,7 @@ def run(image, video, *, workspace=None, sheet=None, profiles=None, body=None, f
         face_source = 'explicit' if face is not None else None
         proportion_source = 'explicit' if proportions is not None else None
         if workspace is None and not identity and not saved and not sheet:
-            previous = _previous_artwork(root.parent, image_id, body)
+            previous = _previous_artwork(root.parent, image_id, body, angles)
             if previous:
                 artwork, folder, sheet, paint, sides = previous
                 profiles = profiles or sides
@@ -180,14 +204,15 @@ def run(image, video, *, workspace=None, sheet=None, profiles=None, body=None, f
             context['foregroundTrack'] = auto[0] if auto else None
         if sheet:
             texture = project.import_reference(root, sheet, role='surface', origin='generated',
-                                               references=(art['id'],), receipt='chat-outfit-v1' if identity else 'chat-cutouts-v1')
+                                               references=sources, receipt='chat-outfit-v1' if identity else 'chat-cutouts-v1')
         else:
             texture = next((entry for entry in doc['references']
-                            if entry['id'] == saved.get('sheet') and entry.get('references') == [art['id']]
+                            if entry['id'] == saved.get('sheet') and entry.get('references') == sources
                             and body == saved.get('body', 'humanoid')), None)
         if not texture:
             if identity:
                 instruction = project.SKILL_ROOT/'references'/'chat-outfit.md'
+                context['profilePrompt'] = (instruction.parent/'chat-outfit-profiles.md').read_text('utf8')
                 context['skeleton'] = dict(height=1000, chin=identity['proportions'][0], joints=identity['joints'])
                 return dict(status='needs_artwork', prompt=instruction.read_text('utf8'),
                             characterSheet=str(root/identity['sheet']), **context)
@@ -230,7 +255,7 @@ def run(image, video, *, workspace=None, sheet=None, profiles=None, body=None, f
             proportions = saved['proportions']
             proportion_source = saved.get('proportionsFallback') or 'saved'
         context.update(proportions=proportions, proportionsSource=proportion_source)
-        prefs = dict(sheet=texture['id'], proportions=proportions, body=body, face=face,
+        prefs = dict(sheet=texture['id'], sourceViews=views, proportions=proportions, body=body, face=face,
                      paint=paint['id'] if paint else None, profiles=sides['id'] if sides else None)
         if identity:
             prefs['identity'] = identity
@@ -273,8 +298,13 @@ def render(root, observations, context, actor, mapping, identity=None):
         if compact:
             parts = sheet_model.register_compact(context['sheet'], recipe, *proportions, layout=layout)
         else:
+            sections = None
+            if not identity and 'side' in context['views']:
+                from .sheet_proportions import view_sections
+                sections = view_sections(context['views'], proportions[0] if proportions else .34)
+                context['viewFit'] = 'measured' if sections else 'artwork'
             parts = sheet_model.register(context['sheet'], recipe, layout=layout, profiles=context['profiles'],
-                                         identity=identity, workspace=root,
+                                         identity=identity, workspace=root, sections=sections,
                                          **dict(zip(('chin','hem','hair'), proportions)))
         if context['face'] is None:
             face = face_landmarks.locate(parts, compact)

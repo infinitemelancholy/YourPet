@@ -16,14 +16,16 @@ PROJECT_WRITERS = {'import', 'prepare', 'attach', 'build', 'assemble', 'record-e
 def parser():
     result = argparse.ArgumentParser(description=__doc__)
     commands = result.add_subparsers(dest='command', required=True)
-    chat = commands.add_parser('from-chat', help='Build a chibi pet from the two conversation attachments')
-    chat.add_argument('--image', type=Path, required=True)
+    chat = commands.add_parser('from-chat', help='Build a 3D pet from character views and a motion clip')
+    chat.add_argument('--image', type=Path, required=True, help='Front reference')
+    chat.add_argument('--back', type=Path, help='Back reference of the same character and outfit')
+    chat.add_argument('--side', type=Path, help='Full profile reference, facing either way')
     chat.add_argument('--video', type=Path, required=True)
-    chat.add_argument('--workspace', type=Path, help='Defaults to a private directory for this attachment pair')
+    chat.add_argument('--workspace', type=Path, help='Defaults to a private directory for these attachments')
     chat.add_argument('--body', choices=('humanoid', 'compact'), help='Use compact for a single head and torso silhouette')
     chat.add_argument('--sheet', type=Path, help='Reviewed cutouts produced by the image tool')
     chat.add_argument('--outfit-of', type=Path, help='Reuse a rendered humanoid chat workspace for a new six-piece outfit')
-    chat.add_argument('--profiles', type=Path, help='Reviewed 2 by 2 side views for a humanoid cutout sheet')
+    chat.add_argument('--profiles', type=Path, help='Side cutouts for a humanoid, four parts or three for a new outfit')
     chat.add_argument('--expressions', type=Path, help='Reviewed three by two PNG expression sheet')
     chat.add_argument('--face', type=float, nargs=9, metavar='PX',
                       help='Override automatic detection with eye centres, mouth centre, eye radii and mouth half width in the cropped face texture')
@@ -245,7 +247,8 @@ def parser():
 def dispatch(args):
     if args.command == 'from-chat':
         from .chat import run
-        return run(args.image, args.video, workspace=args.workspace, sheet=args.sheet, profiles=args.profiles,
+        return run(args.image, args.video, back=args.back, side=args.side,
+                   workspace=args.workspace, sheet=args.sheet, profiles=args.profiles,
                    body=args.body, face=args.face, expressions=args.expressions, proportions=args.proportions,
                    actor=args.actor_track_id, selection=args.selection, outfit_of=args.outfit_of)
     if args.command == 'vrm-setup':

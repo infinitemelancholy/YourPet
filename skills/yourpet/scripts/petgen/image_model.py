@@ -394,7 +394,7 @@ def build(parts_file, output, rig_file=None):
     for part, region in zip(source['parts'], regions, strict=True):
         if 'drapeOver' in part:
             from .sheet_sections import drape_hair
-            drape_hair(region, by_name[part['drapeOver']], rest, figure_height)
+            drape_hair(region, by_name[part['drapeOver']], rest, figure_height, part.get('viewSections'))
         if 'cuff' in part:
             cuff = part['cuff']
             seat_cuff(region, rest[cuff['wrist']], rest[cuff['elbow']], cuff['palmWidth'])

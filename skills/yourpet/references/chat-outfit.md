@@ -1,3 +1,5 @@
+If several views are supplied, use the front for facial identity and closures, the back for the hair, seams and rear accessories, and the profile for silhouette and depth. Keep details on their original side.
+
 Draw one wide transparent PNG for the requested outfit, with six isolated pieces in two rows. Use the original character for proportions and skin tone. Keep the supplied costume's palette, seams, motifs, cuff shape, skirt or jacket length, socks and shoes. Draw the garment underneath the hair. The rig already has the head, hair, hands and facial features. Omit the head, hair and headwear entirely.
 
 Top row, two pieces. On the left draw the sleeveless dressed torso from collar to hem, front view. On the right draw its back at the same hemline. Omit arms and legs.

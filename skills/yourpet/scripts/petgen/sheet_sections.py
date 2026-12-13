@@ -114,7 +114,7 @@ def fit_section(region, part, height, profile):
     return dict(side_uv=uv, side_rgba=paint, classified_views=True, lateral=lateral)
 
 
-def drape_hair(hair, cloth, rest, height):
+def drape_hair(hair, cloth, rest, height, sections=None):
     """Keep the long locks outside the back of the bodice and flaring skirt."""
     from scipy.ndimage import maximum_filter1d
     from .image_volume import _normals
@@ -137,4 +137,24 @@ def drape_hair(hair, cloth, rest, height):
     side = np.clip(abs(x - mid) / (0.25 * height), 0.0, 1.0)
     target = np.interp(y, rows, envelope) + height * (0.071 - 0.077 * side**2)
     z -= drape * np.maximum(0.0, target - 0.12 * height)
+    if sections:
+        # The profile spans both garment and hair. Subtract the dressed front
+        # before fitting the back arc. Move both faces of a lock together.
+        grid = np.linspace(0, height, len(sections['depth']))
+        front = np.zeros_like(rows)
+        np.maximum.at(front, bins, cz[core])
+        front = gaussian_filter1d(maximum_filter1d(front, 9), 4)
+        rear = np.array(sections['depth'])*height - np.interp(grid, rows, front)
+        rear = np.maximum(rear, np.interp(grid, rows, envelope))
+        radius = np.interp(y, grid, gaussian_filter1d(sections['width'], 6))*height*.5
+        across = np.clip(abs(x-mid)/radius, 0, 1)
+        back = np.zeros_like(grid)
+        np.maximum.at(back, np.rint(y/height*(len(grid)-1)).astype(int), -z)
+        gap = gaussian_filter1d(rear - maximum_filter1d(back, 3), 4)
+        fullness = np.clip(np.interp(y, grid, gap), 0, .13*height)
+        # Sweep the outer locks around the flanks, keeping the centre behind
+        # the skirt. A loose strand may extend beyond the reference outline.
+        sweep = np.minimum(.33*radius, .12*height)*across**2
+        root = sections['crownDepth']*height*np.minimum(1., y/(.12*height))
+        z += drape*(sweep*.83 - fullness*.9*(1-across**2)) - (1-drape)*root*(1-across**2)
     hair['normals'] = _normals(hair['positions'], hair['triangles'])
