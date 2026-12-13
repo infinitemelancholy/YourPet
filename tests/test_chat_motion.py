@@ -7,7 +7,7 @@ from scipy.spatial.transform import Rotation
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/codex-anime-pet/scripts'))
 from petgen.chat import _foreground_track
-from petgen.vrm_dance import _space_steps, _support_track
+from petgen.vrm_dance import _space_steps, _support_track, articulate
 from petgen.vrm_export import frame_count
 from petgen.vrm_reference_motion import _steady_directions
 
@@ -82,6 +82,27 @@ class ChatMotionTest(unittest.TestCase):
         np.testing.assert_allclose(same_support, travel)
         no_contact = _support_track(np.zeros(31), feet, contacts * 0, np.full(30, 1/30))
         np.testing.assert_allclose(no_contact, 0)
+
+    def test_cropped_ankles_still_leave_room_for_the_actual_shoes(self):
+        names = ['hips'] + [s+b for s in ('left','right') for b in ('UpperLeg','LowerLeg','Foot')]
+        rig = dict(joint_names=names, joint_parents=np.array([-1,0,1,2,0,4,5]),
+                   joint_rest=np.array([[0,0,0]] + [[x,y,0] for x in (.08,-.08) for y in (0.,.3,.6)]),
+                   foot_boxes=np.array([[[0.,.02,0.],[.06,.04,.08]]]*2))
+        for count in (1, 2, 30):
+            rows = [dict(ptsMs=i*40., durationMs=40., observations=[dict(joints=[])]) for i in range(count)]
+            poses = np.tile(np.eye(3), (count, len(names), 1, 1))
+            poses[:, [1,4]] = Rotation.from_euler('z', [.12, -.12]).as_matrix()
+            before = poses.copy()
+            root = articulate(rows, poses, rig, .45, broad_feet=True)
+            np.testing.assert_allclose(root, 0)
+            np.testing.assert_array_equal(poses[:,0], before[:,0])
+            ankles = []
+            for i in (1, 4):
+                thigh = poses[:,i]
+                shin = thigh @ poses[:,i+1]
+                np.testing.assert_allclose(shin @ poses[:,i+2], before[:,i], atol=1e-12)
+                ankles.append(rig['joint_rest'][i] + (thigh+shin) @ [0., .3, 0.])
+            self.assertTrue(np.all(ankles[0][:,0]-ankles[1][:,0] >= .12))
 
     def test_sole_turn_is_balanced_in_depth_and_sideways(self):
         names = ['hips'] + [s+b for s in ('left','right') for b in ('UpperLeg','LowerLeg','Foot')]

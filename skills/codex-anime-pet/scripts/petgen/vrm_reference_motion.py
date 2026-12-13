@@ -293,10 +293,10 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
             for lo, hi in zip(starts, starts[1:]+[count]):
                 if hi-lo >= 3:
                     poses[lo:hi] = _steady_directions(poses[lo:hi], stamps[lo:hi], rig)
-                    if weight_shift:
-                        from .vrm_dance import articulate
-                        displacements[lo:hi] = articulate(chosen[lo:hi], poses[lo:hi], rig, score_threshold,
-                                                         broad_feet=broad_feet)
+                if weight_shift:
+                    from .vrm_dance import articulate
+                    displacements[lo:hi] = articulate(chosen[lo:hi], poses[lo:hi], rig, score_threshold,
+                                                     broad_feet=broad_feet)
         for frame, pose, cut, shift, evidence in zip(samples, poses, breaks, displacements,
                                                      motion['observationEvidence'], strict=True):
             fitted.update(evidence['fittedParentRotations'])

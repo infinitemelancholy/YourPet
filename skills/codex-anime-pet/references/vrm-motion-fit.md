@@ -15,6 +15,10 @@ The normal command fits contact and selects a continuous arm trajectory. To reus
 
 Each `--fit` accepts one outfit, action and candidate file. The build checks both input hashes in the candidate against the current model and source clip. Other outfits use the shared source clip unless they have their own fit. The live player snapshot exposes `sourceMotionSha256` for that source and `motionSha256` for the file it actually loaded. Use the version from `vrm-build` with the normal activation and rollback commands.
 
+## Cropped dance shots
+
+When the source omits an ankle for a whole shot, a visible thigh can still aim the untracked shin inward. For a generated rig with measured shoe bounds, the chat workflow separates the projected shoe boxes by rotating the legs while keeping foot orientation. The same check applies to one- and two-frame fragments. Without the reference points needed for balance, the solver adds no root travel or inferred crossing. Inspect the original video to distinguish an unobserved step from a measured one.
+
 ## Resting arms
 
 For an upright T-pose, the player keeps the wrist near the hip in profile by moving the upper arm slightly back and softening the elbow. The palm turns partway toward the thigh. The amount depends on the shoulder sockets relative to reach. A round body with forward sockets keeps the arms wrapped around the belly. For humanoid cutouts the template checks the garment at cuff height. When both sides flare beyond a hanging sleeve, it moves both arm sockets and their painted layers forward by at most four additional percent of reach. A one-sided attachment does not count as skirt width. The same rest rotations drive the gallery card. Authored clips supply their own joint rotations.

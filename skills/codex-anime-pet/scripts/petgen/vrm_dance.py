@@ -58,10 +58,13 @@ def _space_steps(worlds, rig, ankles, scale, contact, dt, *, toe_out=True):
 
     # Group each pass before deciding which foot comes forward. The ankle
     # nearer the bottom of the frame is a depth cue, not a depth measurement.
-    crossed = ankles[:, 1, 0]-ankles[:, 0, 0] > .035*scale
+    # A cropped shot supplies no crossing or support cue. In that case the
+    # model's own projected boxes still determine the lateral separation.
+    delta = ankles[:, 0]-ankles[:, 1] if ankles is not None else np.zeros((len(worlds), 2))
+    crossed = delta[:, 0] < -.035*scale
     span = maximum_filter1d(crossed, size=2*round(.12/dt)+1)
     events, count = label(span)
-    lead = np.bincount(events, weights=crossed*(ankles[:, 0, 1]-ankles[:, 1, 1]))
+    lead = np.bincount(events, weights=crossed*delta[:, 1])
     order = np.where(lead >= 0, 1., -1.)
     order[0] = 0.
     # A wide stance may only bring the toes together during a crossing.
@@ -83,7 +86,8 @@ def _space_steps(worlds, rig, ankles, scale, contact, dt, *, toe_out=True):
 
     # Leave more of the adjustment to the free foot. Rotate the whole bent
     # chain so neither segment changes length and the sole keeps its heading.
-    share = .5+.27*gaussian_filter1d(contact[:, 1]-contact[:, 0], .071/dt, mode='nearest')
+    bias = contact[:, 1]-contact[:, 0] if contact is not None else np.zeros(len(worlds))
+    share = .5+.27*gaussian_filter1d(bias, .071/dt, mode='nearest')
     length = np.maximum(np.linalg.norm(legs, axis=2), 1e-9)
     # Fade out near horizontal kicks so an already extended leg stays put.
     fraction = np.clip((legs[:, :, 1]/length-.28)/.45, 0., 1.)*np.column_stack((share, share-1))
@@ -109,7 +113,7 @@ def articulate(rows, poses, rig, threshold, *, broad_feet=False):
     """Express the selected dancer's balance in target leg lengths, preserving exposure times."""
     names, parents, rest = rig['joint_names'], rig['joint_parents'], rig['joint_rest']
     times = np.array([r['ptsMs'] for r in rows], float) / 1000
-    dt = np.median(np.diff(times))
+    dt = np.median(np.diff(times)) if len(rows) > 1 else rows[0]['durationMs']/1000
     joints = [{j['name']: j for j in r['observations'][0]['joints']} for r in rows]
 
     def smooth(values, width=.056):
@@ -128,14 +132,27 @@ def articulate(rows, poses, rig, threshold, *, broad_feet=False):
 
     left, right, ls, rs, la, ra = [point(k) for k in
         ('left_hip', 'right_hip', 'left_shoulder', 'right_shoulder', 'left_ankle', 'right_ankle')]
-    if any(p is None for p in (left, right, ls, rs, la, ra)):
-        return np.zeros((len(rows), 3))
-    hips, shoulders = (left+right)/2, (ls+rs)/2
-    ankles = np.stack((la, ra), axis=1)
-    floor = ankles[:, :, 1].max(axis=1)
-    height = floor-hips[:, 1]
-    scale = np.percentile(height, 88)
+    measured = broad_feet and 'foot_boxes' in rig
+    scale = 0.
+    if len(rows) >= 3 and all(p is not None for p in (left, right, ls, rs, la, ra)):
+        hips, shoulders = (left+right)/2, (ls+rs)/2
+        ankles = np.stack((la, ra), axis=1)
+        floor = ankles[:, :, 1].max(axis=1)
+        height = floor-hips[:, 1]
+        scale = np.percentile(height, 88)
     if scale <= 0:
+        if measured:
+            # The observed thighs can converge while the shins inherit
+            # their directions. Keep the soles apart without inventing
+            # support, moving the root or modifying the upper body.
+            worlds = poses.copy()
+            for i, parent in enumerate(parents):
+                if parent >= 0:
+                    worlds[:, i] = worlds[:, parent] @ worlds[:, i]
+            _space_steps(worlds, rig, None, 0., None, dt)
+            for i, name in enumerate(names):
+                if name.endswith(('UpperLeg', 'LowerLeg', 'Foot')):
+                    poses[:, i] = worlds[:, parents[i]].transpose(0, 2, 1) @ worlds[:, i]
         return np.zeros((len(rows), 3))
     feet = [names.index(side+'Foot') for side in ('left', 'right')]
     length = np.mean(rest[feet, 1]-rest[0, 1])
@@ -198,7 +215,6 @@ def articulate(rows, poses, rig, threshold, *, broad_feet=False):
             worlds[:,i] = worlds[:,i] @ _axis('x', ratio*bend)
     speed = np.linalg.norm(np.gradient(ankles, times, axis=0), axis=2)/scale
     contact = np.exp(-((floor[:,None]-ankles[:,:,1])/(.067*scale))**2-(speed/.53)**2)
-    measured = broad_feet and 'foot_boxes' in rig
     if measured:
         sole_offsets = _space_steps(worlds, rig, ankles, scale, contact, dt)
     # Preserve untracked descendants in their parent's local frame.
