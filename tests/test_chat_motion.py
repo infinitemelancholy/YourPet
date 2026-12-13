@@ -7,13 +7,27 @@ from scipy.spatial.transform import Rotation
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/yourpet/scripts'))
 from petgen.chat import _foreground_track
+from petgen.chat_review import WristReview
 from petgen.vrm_dance import _space_steps, _support_track, articulate
 from petgen.vrm_export import frame_count
-from petgen.vrm_fit_motion import _paired_reach
+from petgen.vrm_fit_motion import _lift_envelope, _paired_reach
 from petgen.vrm_reference_motion import _arm_support, _direction_coverage, _steady_directions
 
 
 class ChatMotionTest(unittest.TestCase):
+    def test_brow_reach_follows_each_wrist_and_releases_during_a_gap(self):
+        wrists = WristReview()
+        for time, height in [(0., 70), (.04, 44), (.08, 44), (.32, 47)]:
+            points = dict(left_eye=48, right_eye=52, left_shoulder=150, right_shoulder=150,
+                          left_wrist=height, right_wrist=32)
+            wrists.observe(time, {k: dict(y=y, score=.2 if k == 'right_wrist' else 1.)
+                                  for k, y in points.items()}, .45)
+        clock = [0., .02, .04, .06, .08, .20, .32]
+        cue = _lift_envelope(clock, wrists.lifts)
+        np.testing.assert_allclose([l for l, _ in cue], [0., .5, 1., 1., 1., 0., .6])
+        self.assertFalse(any(r for _, r in cue))
+        self.assertEqual(_lift_envelope(clock, ()), [[0., 0.]] * len(clock))
+
     def test_cuff_contact_keeps_one_solution_across_the_gesture(self):
         # A few tightly spaced source keys must not produce a wrist jump.
         times = [0., .003, .007, .02, .04, .06, .08, .10, .12, .14, .16, .18, .20, .22]

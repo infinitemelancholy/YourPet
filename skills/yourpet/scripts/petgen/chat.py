@@ -275,7 +275,8 @@ def render(root, observations, context, actor, mapping):
         models, actions = [('default', model)], [('dance','Motion',raw)]
         stage = vrm_library.build(work/'source', models, actions)
         if any(k.endswith(('Arm', 'Hand')) for k in motion['animationChannels']):
-            fit = fit_motion(work/'source', stage['revision'], 'default', 'dance', fitted, front_contact=True)
+            fit = fit_motion(work/'source', stage['revision'], 'default', 'dance', fitted,
+                             front_contact=True, wrist_lifts=wrists.lifts)
         else:
             fitted = None
             fit = dict(fitSha256=motion['sha256'])

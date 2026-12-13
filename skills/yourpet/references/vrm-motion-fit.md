@@ -109,6 +109,12 @@ python scripts/pet.py vrm-fit-motion --library pets --revision vrm-REVISION --ou
 
 The report gives the number of sampled contact poses and the requested clearance on each side. Reach limits may leave some intersections. Check the exported frames and the live player for actual visibility, arm continuity and preservation of intended gestures. A raised hand beyond a head or a deliberately folded wrist can need a different pose. Use the volume method for contact from multiple directions.
 
+### Raising a hand near the face
+
+The chat workflow measures each wrist against the performer's eye line. When a wrist rises above the eyes, the solver tries to recover height lost while a sleeve moves around the head. The adjustment increases over the first five percent of the shoulder-to-eye distance. It follows the source timestamps and fades out within 80 ms of a gap in the observations. The final pass checks clearance and restores the two arm lengths.
+
+Inspect the approach, the highest pose and the return. A broad cuff can still keep the hand away from the face. A standalone VRMA has no source video measurements, so fitting it with `vrm-fit-motion` preserves the ordinary contact solution. The fitted animation saved by `from-chat` already contains the corrections.
+
 ### Crossed wrists
 
 When two cuffs overlap in the front view, pushing them past the torso can put the wrong hand on top. The fitter compares the projected wrist positions with the pose before contact correction. For a lowered arm reaching across the body, it also tries to recover the original spacing while preserving both arm lengths.

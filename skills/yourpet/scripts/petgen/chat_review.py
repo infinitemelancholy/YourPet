@@ -11,16 +11,23 @@ class WristReview:
 
     def __init__(self):
         self.observations = []
+        self.lifts = []
 
     def observe(self, time, joints, threshold):
         visible = {k: v['y'] for k, v in joints.items() if v['score'] >= threshold}
+        lift = [0., 0.]
+        self.lifts.append((time, lift))
         if 'left_eye' not in visible or 'right_eye' not in visible:
             return
         eye = (visible['left_eye'] + visible['right_eye']) / 2
         for i, side in enumerate(('left', 'right')):
             wrist = visible.get(side + '_wrist')
-            if wrist is not None and visible.get(side + '_shoulder', eye) > eye:
+            shoulder = visible.get(side + '_shoulder', eye)
+            if wrist is not None and shoulder > eye:
                 self.observations.append((time, i, wrist < eye))
+                # Ease into a high reach over the first 5% of the measured
+                # shoulder-to-eye distance above the eyes.
+                lift[i] = min(1., max(0., (eye-wrist) / (.05*(shoulder-eye))))
 
     def compare(self, times, poses):
         usable, raised, missed, extra = [[0, 0] for _ in range(4)]

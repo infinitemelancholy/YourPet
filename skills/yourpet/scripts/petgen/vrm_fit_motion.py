@@ -945,7 +945,25 @@ def _paired_reach(times, frames):
     return chosen, restored
 
 
-def _front_fit(worker, outfit, action, bindings, motion, clearance):
+def _lift_envelope(times, observations):
+    """Ease measured wrist heights over the surrounding animation keys."""
+    weights = [[0., 0.] for _ in times]
+    # Adjacent samples form one smooth curve. Limit the support of each
+    # measurement so a missing actor cannot hold a wrist up indefinitely.
+    for i, (time, lift) in enumerate(observations):
+        if not any(lift):
+            continue
+        start = max(time-.08, observations[i-1][0]) if i else time-.08
+        end = min(time+.08, observations[i+1][0]) if i+1 < len(observations) else time+.08
+        for j in range(bisect_right(times, start), bisect_left(times, end)):
+            bound = start if times[j] < time else end
+            u = (times[j]-bound)/(time-bound)
+            for side in (0, 1):
+                weights[j][side] += lift[side]*u*u*(3-2*u)
+    return weights
+
+
+def _front_fit(worker, outfit, action, bindings, motion, clearance, wrist_lifts):
     script = (SKILL_ROOT / 'assets/audit/front_contact.js').read_text(encoding='utf-8')
     with _review_page(worker) as page:
         def prepare():
@@ -961,12 +979,14 @@ def _front_fit(worker, outfit, action, bindings, motion, clearance):
         for i in range(0, len(times), AUTHORING_BATCH):
             measured.extend(page.evaluate('q=>frontBatch(q)', dict(times=times[i:i+AUTHORING_BATCH])))
         distances = _contact_envelope(times, measured)
+        lifts = _lift_envelope(times, wrist_lifts)
         page.evaluate('() => reviewPlayer.dispose()')
         prepare()
         crossings = []
         for i in range(0, len(times), AUTHORING_BATCH):
             crossings.extend(page.evaluate('q=>frontBatch(q)', dict(times=times[i:i+AUTHORING_BATCH],
-                             distances=distances[i:i+AUTHORING_BATCH], checkCrossing=True)))
+                             distances=distances[i:i+AUTHORING_BATCH], lifts=lifts[i:i+AUTHORING_BATCH],
+                             checkCrossing=True)))
         allowance = _contact_envelope(times, crossings)
         distances = [[d + extra for d, extra in zip(row, margin, strict=True)]
                      for row, margin in zip(distances, allowance, strict=True)]
@@ -975,7 +995,7 @@ def _front_fit(worker, outfit, action, bindings, motion, clearance):
         frames = []
         for i in range(0, len(times), AUTHORING_BATCH):
             frames.extend(page.evaluate('q=>frontBatch(q)', dict(times=times[i:i+AUTHORING_BATCH],
-                                                             distances=distances[i:i+AUTHORING_BATCH])))
+                             distances=distances[i:i+AUTHORING_BATCH], lifts=lifts[i:i+AUTHORING_BATCH])))
         clock = page.evaluate('() => reviewPlayer.snapshot()')
         chosen, restored = _paired_reach(times, frames)
         values = [frame['values'] for frame in chosen]
@@ -994,7 +1014,8 @@ def _front_fit(worker, outfit, action, bindings, motion, clearance):
         return times, values, stats, clock, regular, authored
 
 
-def fit_motion(library, revision, outfit, action, output, *, worker_dist=None, first_pass=None, front_contact=False):
+def fit_motion(library, revision, outfit, action, output, *, worker_dist=None, first_pass=None,
+               front_contact=False, wrist_lifts=()):
     """Use the isolated contact authoring player and return an unactivated VRMA fit."""
     library = Path(library).resolve()
     output = Path(output).resolve()
@@ -1030,7 +1051,7 @@ def fit_motion(library, revision, outfit, action, output, *, worker_dist=None, f
             extras = parse_glb(base/model['url'], 'VRMC_vrm').get('extras', {})
             clearance = extras.get('petgenSleeveFit')
             times, values, stats, clock, regular_count, authored_count = _front_fit(
-                worker, outfit, action, bindings, motion, clearance)
+                worker, outfit, action, bindings, motion, clearance, wrist_lifts)
         else:
             if not (dist/'host.js').is_file():
                 raise ValueError('Build the offline authoring worker in assets/vrm-fit before fitting motion')

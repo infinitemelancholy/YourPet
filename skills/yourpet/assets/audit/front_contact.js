@@ -202,7 +202,7 @@ clearance => {
   // Project each sleeve section out of the chest in torso-local coordinates.
   // Keep room for the lining behind the elbow. Each pass restores both link
   // lengths, so a wide cuff cannot stretch the skeleton to reach a target.
-  function clearSleeve(side, shoulder, joint, end, upperLength, lowerLength, sourceWrist, restore) {
+  function clearSleeve(side, shoulder, joint, end, upperLength, lowerLength, sourceWrist, brow, restore) {
     const {radius, arms: profiles} = clearance
     const radii = profiles[side]
     const inv = axes.copy(chest.matrixWorld).invert()
@@ -258,8 +258,7 @@ clearance => {
         elbow.addScaledVector(change, (1-t)*amount)
         wrist.addScaledVector(change, t*amount)
       }
-      // Recover the projected directions of both links in proportion to
-      // contact. Leave the final four passes for clearance and link lengths.
+      // Recover both projected link directions before refining the height.
       if (headWeight && pass<28) {
         // A rigid sleeve can clear the cheek by dropping the wrist. Pull
         // back toward its projected position before restoring link lengths.
@@ -272,7 +271,13 @@ clearance => {
         wrist.addScaledVector(lowerNormal,-.64*lower*headWeight)
         elbow.addScaledVector(lowerNormal,.08*lower*headWeight)
       }
-      // Keep the last eight passes for collision and bone length constraints.
+      // A broad cuff can slide down while clearing the temple. For a measured
+      // high reach, relax the projected angles and recover just the lost
+      // height. Leave one full pass for clearance and both link lengths.
+      if (brow && headWeight && pass>=28 && pass<31) {
+        wrist.y += brow*lift*headWeight*Math.max(0,goal.y-wrist.y)
+      }
+      // Keep the last eight passes free of cross-body pulls.
       if (recover && pass<24) {
         wrist.x += .22*recover*(goal.x-wrist.x)
         wrist.y += .37*recover*(goal.y-wrist.y)
@@ -295,7 +300,7 @@ clearance => {
   }
   // Solve two rigid links in the plane transported from the source pose.
   // Spend reach on clearance first, reducing the lateral component if needed.
-  function apply(arm, advance, side, restore){
+  function apply(arm, advance, side, brow, restore){
     if (!clearance && advance<1e-6) return
     const [upper,lower,hand]=arm
     const u=position(upper), e=position(lower), w=position(hand)
@@ -315,7 +320,7 @@ clearance => {
     const project=(a*a-b*b+length*length)/(2*length)
     const joint=axis.clone().multiplyScalar(project).addScaledVector(bend.normalize(), Math.sqrt(Math.max(0,a*a-project*project)))
     const end=axis.clone().multiplyScalar(length)
-    if (clearance) clearSleeve(side, u, joint, end, a, b, w, restore)
+    if (clearance) clearSleeve(side, u, joint, end, a, b, w, brow, restore)
     const rotate=(node,x,y)=>{
       const change=node.quaternion.clone().setFromUnitVectors(x.normalize(),y.normalize())
       node.quaternion.copy(rotation(node.parent).invert().multiply(change).multiply(rotation(node)))
@@ -386,7 +391,7 @@ clearance => {
     const extent = [Math.sqrt(halfWidthSq),halfHeight].map(d=>Math.ceil(2000*d/height)/1000)
     return {values,changed,extent}
   }
-  window.frontBatch = ({times,distances,checkCrossing}) => times.map((time,i)=>{
+  window.frontBatch = ({times,distances,lifts,checkCrossing}) => times.map((time,i)=>{
     if (time>motionFit.last) player.step(time-motionFit.last)
     motionFit.last=time
     if (Math.abs(player.snapshot().time-time)>1e-6) throw new Error('Source pose was skipped')
@@ -404,7 +409,7 @@ clearance => {
     facing.set(0,0,1).transformDirection(chest.matrixWorld)
     const saved=arms.map(chain=>chain.map(b=>b.quaternion.clone().normalize()))
     const original = bands && !checkCrossing && arms.map(chain=>position(chain[2]))
-    arms.forEach((arm,side)=>apply(arm,distances[i][side],side))
+    arms.forEach((arm,side)=>apply(arm,distances[i][side],side,lifts[i][side]))
     if (checkCrossing) {
       arms.forEach(alignHand)
       const offsets = arms.map(crossing)
@@ -431,7 +436,7 @@ clearance => {
         const error = source.clone().sub(delta).clampLength(0,width).multiplyScalar(overlap)
         arms.forEach((chain,s)=>chain.forEach((b,j)=>b.quaternion.copy(saved[s][j])))
         player.scene.updateMatrixWorld(true)
-        arms.forEach((arm,s)=>apply(arm,distances[i][s],s,{
+        arms.forEach((arm,s)=>apply(arm,distances[i][s],s,lifts[i][s],{
           weight:overlap,
           target:original[s].addScaledVector(error,s ? -.85 : .85)
         }))
