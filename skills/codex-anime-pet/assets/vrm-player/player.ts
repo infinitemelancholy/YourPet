@@ -7,6 +7,7 @@ import { type VRM, type VRMHumanBoneName, VRMLoaderPlugin, VRMUtils } from '@pix
 import { createVRMAnimationClip, VRMAnimationLoaderPlugin, VRMLookAtQuaternionProxy } from '@pixiv/three-vrm-animation'
 import type { AnimationAction } from 'three'
 import { bindFace, blinkAt } from './face'
+import { settleSleeves } from './sleeves'
 import { type FetchResource, type PetManifest, loadAsset } from './manifest'
 
 type PlayerStatus = 'loading' | 'idle' | 'playing' | 'error'
@@ -200,6 +201,11 @@ export class PetPlayer {
       const model = { vrm, mixer: new AnimationMixer(vrm.scene), bounds, relaxedArms, expression }
       applyIdle(model, 0)
       vrm.update(0)
+      if (gltf.userData.petgenSleeveFit?.torsoContour) {
+        settleSleeves(vrm, relaxedArms.map(arm => arm[0]))
+        applyIdle(model, 0)
+        vrm.update(0)
+      }
       bounds.setFromObject(vrm.scene, true)
       if (bounds.isEmpty() || bounds.max.y <= bounds.min.y) {
         VRMUtils.deepDispose(vrm.scene)

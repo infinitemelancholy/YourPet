@@ -16,8 +16,9 @@ def inspect(base, video):
             missing = [0, 0]
             small = [0, 0]
             forearms = []
-            crossings = [0, 0]
-            first_crossing = None
+            contact_keys = ('forearmCrossing', 'armHeadIntersection', 'armTorsoIntersection')
+            contacts = {key: [0, 0] for key in contact_keys}
+            first_contact = dict.fromkeys(contact_keys)
             overlaps = 0
             intersections = 0
             first_intersection = None
@@ -31,30 +32,35 @@ def inspect(base, video):
                     times[-1] = video['terminalSampleSeconds']
                 rows = page.evaluate('q=>reviewHands(q)', dict(action=action, start=start, times=times))
                 for t, sample in zip(times, rows, strict=True):
-                    left, right, mask_l, mask_r, edge, delta, overlap, hit, sleeves, pierced = sample
+                    left, right, mask_l, mask_r, edge, delta, overlap, hit, sleeves, *arm_contacts = sample
                     if hit:
                         intersections += 1
                         if first_intersection is None:
                             first_intersection = t
-                    if any(pierced) and first_crossing is None:
-                        first_crossing = t
+                    for key, (hit_l, hit_r) in zip(contact_keys, arm_contacts, strict=True):
+                        contacts[key][0] += hit_l
+                        contacts[key][1] += hit_r
+                        if (hit_l or hit_r) and first_contact[key] is None:
+                            first_contact[key] = t
                     if sleeves is not None:
                         forearms.append(sleeves)
                     for j, (visible, full) in enumerate(((left, mask_l), (right, mask_r))):
-                        crossings[j] += pierced[j]
                         missing[j] += visible == 0
                         small[j] += visible < .2*full
                     clipped += edge
                     drift = max(drift, delta)
                     overlaps += overlap > .2
                     peak = max(peak, overlap)
-                    if first is None and (edge or hit or overlaps or any(missing) or any(small) or any(pierced) or drift > 1e-5):
+                    if first is None and (edge or hit or overlaps or any(missing) or any(small)
+                                          or any(x is not None for x in first_contact.values()) or drift > 1e-5):
                         first = t
             result[mode] = dict(samples=count, fps=fps, missingHands=missing, below20Percent=small,
                                 footOverlapFrames=overlaps, maxFootBoxOverlap=peak,
                                 footIntersectionFrames=intersections, firstFootIntersectionSeconds=first_intersection,
-                                edgeFrames=clipped, maxLimbLengthChange=drift, firstReviewSeconds=first,
-                                forearmCrossingFrames=crossings, firstForearmCrossingSeconds=first_crossing)
+                                edgeFrames=clipped, maxLimbLengthChange=drift, firstReviewSeconds=first)
+            for key, counts in contacts.items():
+                result[mode][key+'Frames'] = counts
+                result[mode]['first'+key[0].upper()+key[1:]+'Seconds'] = first_contact[key]
             if forearms:
                 fractions = [median(side) for side in zip(*forearms)]
                 result[mode]['medianForearmVisibility'] = fractions

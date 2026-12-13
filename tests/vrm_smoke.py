@@ -139,6 +139,7 @@ def check_foot_contact(base):
 
 def check_sleeve_fit(root, recipe, frames):
     """Reach across a jacket and then raise the cuff in front of the cheek."""
+    from petgen import chat_review
     from petgen.vrm_part_review import OPEN_PLAYER, _review_page
 
     recipe['parts'][0]['thickness'] = .24
@@ -164,6 +165,14 @@ def check_sleeve_fit(root, recipe, frames):
     build = ('vrm-build', '--library', root/'library', '--model', 'test', model,
              '--action', 'reach', 'Reach', clip)
     original = pet(*build)
+    video = dict(outfit='test', action='reach', frames=48, fps=30, terminalSampleSeconds=1.6)
+    report = chat_review.inspect(Path(original['path']), video)
+    unfitted = report['dance']
+    # The lowered sleeve cuts the jacket before its centre line does.
+    assert report['needsReview'] and unfitted['firstArmTorsoIntersectionSeconds'] == 0
+    assert unfitted['armTorsoIntersectionFrames'][0] > unfitted['forearmCrossingFrames'][0]
+    assert unfitted['armHeadIntersectionFrames'][0] > 0
+    assert unfitted['firstArmHeadIntersectionSeconds'] > unfitted['firstForearmCrossingSeconds']
     output = root/'reach-fit.vrma'
     pet('vrm-fit-motion', '--library', root/'library', '--revision', original['revision'],
         '--outfit', 'test', '--action', 'reach', '--front-contact', '--output', output)
@@ -172,8 +181,9 @@ def check_sleeve_fit(root, recipe, frames):
         page.evaluate(OPEN_PLAYER, 'test')
         page.evaluate((CLI.parents[1]/'assets/audit/hand_visibility.js').read_text('utf-8'))
         samples = page.evaluate('times=>reviewHands({action:"reach", start:0, times})',
-                                [i/30 for i in range(48)])
-        assert all(row[0] > 0 and not row[9][0] and row[5] < 1e-5 for row in samples), samples
+                                [i/video['fps'] for i in range(video['frames'])])
+        assert all(row[0] > 0 and row[5] < 1e-5 and not any(pair[0] for pair in row[9:])
+                   for row in samples), samples
         # The palm alone can clear the head while the cuff is still inside it.
         # Compare midpoint depth with the head's front plane in fixture pixels.
         depth = page.evaluate("""() => {

@@ -35,7 +35,17 @@ When a single cutout includes the shirt and hem, the builder sets `torsoContour`
 
 On cutout models with a separate head, the fitter also measures the posed front of the head along directions facing forward, sideways and down. This lets a raised cuff clear the chin and cheek. The solver steers the arm back toward the projected gesture during contact and preserves both segment lengths. Check the elbow, cuff and palm as the hand rises past the chin, moves across the forehead and returns. The available reach depends on head depth and sleeve width. This method assumes a front-facing gesture and open sides. Check reaches behind the back separately.
 
-The chat review reports `forearmCrossingFrames` for left and right, plus `firstForearmCrossingSeconds`. The check intersects the distal 80% of the elbow-to-wrist segment with triangles carried by the torso. It skips the blended seam at the elbow. Inspect hits from the front and the side, including round bodies and intentionally tucked arms. The segment test can miss shallow contact with the outside of a sleeve. Watch the full reach, return and idle loop before activation.
+When loading a `torsoContour` outfit the player measures the resting sleeve and torso at several heights. It rotates each resting upper arm at the shoulder to leave room for breathing and sway. It computes this offset once per outfit load. The dance starts from the animation's own rotations. Check the transition back to idle and both profiles, especially on round bodies or flared sleeves.
+
+The chat review samples idle and dance separately. Each frame count below is a pair in character-left, character-right order. A frame with two contacts contributes to both sides. The first time is in seconds from the start of that mode.
+
+| Frame counts | First occurrence | What to inspect |
+| --- | --- | --- |
+| `forearmCrossingFrames` | `firstForearmCrossingSeconds` | The distal 80% of the elbow-to-wrist segment crosses the torso. |
+| `armTorsoIntersectionFrames` | `firstArmTorsoIntersectionSeconds` | The palm or lower sleeve cuts into the body or garment, even if the arm centre line is clear. |
+| `armHeadIntersectionFrames` | `firstArmHeadIntersectionSeconds` | The same surfaces cut through the head or hair bound to the head bone. |
+
+The surface tests group skinned triangles by bone weights. They skip the blended elbow, coplanar contact and the upper arm at the shoulder seam. A compact character with its face on the body reports contact there under the torso. Inspect flagged frames from the front and side to distinguish visible clipping from deliberately tucked clothing. Watch the full reach, return and idle loop before activation.
 
 The geometry review uses [Three.js skinned positions](https://github.com/mrdoob/three.js/blob/dev/src/objects/SkinnedMesh.js) and the two-sided triangle convention in [Ray](https://github.com/mrdoob/three.js/blob/dev/src/math/Ray.js) and [its tests](https://github.com/mrdoob/three.js/blob/dev/test/unit/src/math/Ray.tests.js). The clearance pass adapts the distance correction approach in the [cloth example](https://github.com/mrdoob/three.js/blob/r124/examples/webgl_animation_cloth.html). For an independent surface check, update the skinned geometry before each [BVH refit](https://github.com/gkjohnson/three-mesh-bvh/blob/master/example/skinnedMesh.js).
 
