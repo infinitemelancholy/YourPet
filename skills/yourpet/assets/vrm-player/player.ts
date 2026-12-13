@@ -234,9 +234,21 @@ export class PetPlayer {
       const motion = gltf.userData.vrmAnimations?.[0] as Parameters<typeof createVRMAnimationClip>[0] | undefined
       if (!motion) throw new Error(`Resource does not contain a VRM animation: ${id}`)
       const clip = createVRMAnimationClip(motion, model.vrm)
-      if (clip.duration <= 0 || clip.tracks.length === 0) throw new Error(`Empty VRM animation: ${id}`)
+      const painted = model.expression && motion.expressionTracks.preset.size > 0
+      if (painted) clip.duration = Math.max(clip.duration, motion.duration)
+      if (clip.duration <= 0 || (!clip.tracks.length && !painted)) throw new Error(`Empty VRM animation: ${id}`)
       this.releaseAction()
+      model.expression?.setMotion(motion)
       model.vrm.humanoid.resetNormalizedPose()
+      // A portrait clip can contain only a head turn or a wink. Rest each
+      // unobserved arm in its outfit-specific pose during the action.
+      for (const [i, chain] of ARMS.entries()) {
+        if (chain.some(bone => motion.humanoidTracks.rotation.has(bone))) continue
+        const [drop, bend, twist] = model.relaxedArms[i]
+        model.vrm.humanoid.getNormalizedBoneNode(chain[0])!.quaternion.copy(drop)
+        model.vrm.humanoid.getNormalizedBoneNode(chain[1])!.quaternion.copy(bend)
+        model.vrm.humanoid.getNormalizedBoneNode(i ? 'rightHand' : 'leftHand')!.rotation.x = twist
+      }
       model.vrm.expressionManager?.setValue('blink', 0)
       model.vrm.springBoneManager?.reset()
       const action = model.mixer.clipAction(clip)
@@ -304,6 +316,7 @@ export class PetPlayer {
     const clip = this.action.getClip()
     this.action.stop()
     this.active.mixer.uncacheClip(clip)
+    this.active.expression?.setMotion()
     this.action = null
   }
 

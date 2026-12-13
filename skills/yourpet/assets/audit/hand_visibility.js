@@ -8,21 +8,27 @@ async facePoints => {
   const sides = ['left', 'right']
   const hands = sides.map(side => rig.getRawBoneNode(side+'Hand'))
   const forearms = sides.map(side => rig.getRawBoneNode(side+'LowerArm'))
+  const handBones = hands.map(hand => {
+    const bones = new Set()
+    hand.traverse(bone => bones.add(bone))
+    return bones
+  })
   const isolated = {value: false}
   const cuffs = {value: false}
   const patched = new Set()
   for (const {mesh, material} of reviewSlots) {
     if (patched.has(material)) continue
     patched.add(material)
-    const indices = hands.concat(forearms).map(bone => mesh.skeleton?.bones.indexOf(bone) ?? -1)
+    const indices = [...handBones, ...forearms.map(b => new Set([b]))].map(group =>
+      mesh.skeleton?.bones.flatMap((b, i) => group.has(b) ? [i] : []) ?? [])
     const previous = material.onBeforeCompile.bind(material)
     material.customProgramCacheKey = () => 'palm-mask-' + material.uuid
     material.onBeforeCompile = (shader, renderer) => {
       previous(shader, renderer)
       shader.uniforms.isolateLimb = isolated
       shader.uniforms.showCuffs = cuffs
-      const weight = indices.map(i => i < 0 ? '0.0' :
-        `dot(skinWeight, vec4(equal(skinIndex, vec4(${i}.0))))`)
+      const weight = indices.map(group => group.map(i =>
+        `dot(skinWeight, vec4(equal(skinIndex, vec4(${i}.0))))`).join('+') || '0.0')
       const vertex = shader.vertexShader
       const fragment = shader.fragmentShader
       shader.vertexShader = 'varying vec4 limbWeight;\n' +

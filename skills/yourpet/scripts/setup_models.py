@@ -72,7 +72,7 @@ def dependency_state(requirements):
     return result
 
 
-def check(root, sam=True, dw=True, pose_depth=False):
+def check(root, sam=True, dw=True, pose_depth=False, gestures=False):
     requirements = {**(SAM_DEPS if sam else {}), **(DW_DEPS if dw else {}), **CORE_DEPS}
     dependencies = dependency_state(requirements)
     files = {}
@@ -80,8 +80,13 @@ def check(root, sam=True, dw=True, pose_depth=False):
     if dw:
         expected.update({"models/dwpose/" + name: value[1] for name, value in DW_FILES.items()})
     if pose_depth:
-        from petgen.source_depth import MODEL_FILENAME, MODEL_SHA256, import_estimator
+        from petgen.source_depth import MODEL_FILENAME, MODEL_SHA256
         expected["models/pose-depth/" + MODEL_FILENAME] = MODEL_SHA256
+    if gestures:
+        from petgen.source_gestures import MODELS
+        expected.update({f"models/gestures/{name}.task": digest for name, digest in MODELS.items()})
+    if pose_depth or gestures:
+        from petgen.source_depth import import_estimator
         try:
             mp = import_estimator(root)
         except (ImportError, OSError) as error:
@@ -110,7 +115,7 @@ def check(root, sam=True, dw=True, pose_depth=False):
     return {"passed": all(x["available"] for x in dependencies.values()) and all(x["valid"] for x in files.values()) and source["valid"], "dependencies": dependencies, "files": files, "sam2_source": source, "external_tools": tools}
 
 
-def setup(root, sam, dw, pose_depth=False):
+def setup(root, sam, dw, pose_depth=False, gestures=False):
     requirements = {**CORE_DEPS, **{name: value for name, value in SAM_DEPS.items() if name not in CORE_DEPS and sam}, **{name: value for name, value in DW_DEPS.items() if name not in CORE_DEPS and dw}}
     for name in requirements:
         record = dependency_state({name: requirements[name]})[name]
@@ -139,13 +144,13 @@ def setup(root, sam, dw, pose_depth=False):
     for name, url in notices.items():
         download(root / "licenses" / name, url)
     record = {"sam2Commit": SAM_COMMIT if sam else None, "sam2Checkpoint": {"url": SAM_URL, "sha256": SAM_SHA} if sam else None, "dwposeCommit": DW_COMMIT if dw else None, "notices": notices, "cudaExtensionBuilt": False}
-    if sam or dw or not pose_depth:
+    if sam or dw or not (pose_depth or gestures):
         (root / "setup-provenance.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-    if pose_depth:
-        setup_pose_depth(root)
+    if pose_depth or gestures:
+        setup_landmarks(root, pose_depth, gestures)
 
 
-def setup_pose_depth(root):
+def setup_landmarks(root, pose_depth, gestures):
     from petgen.source_depth import (
         MEDIAPIPE_VERSION, MODEL_FILENAME, MODEL_REVISION, MODEL_SHA256, MODEL_URL, import_estimator,
     )
@@ -169,9 +174,20 @@ def setup_pose_depth(root):
                                f"{sys.platform} / Python {sys.version_info.major}.{sys.version_info.minor}.") from error
         importlib.invalidate_caches()
         import_estimator(root)
-    download(cache / MODEL_FILENAME, MODEL_URL, MODEL_SHA256)
     license_url = "https://raw.githubusercontent.com/google-ai-edge/mediapipe/master/LICENSE"
     download(root / "licenses" / "MediaPipe-LICENSE.txt", license_url)
+    if gestures:
+        from petgen.source_gestures import MODELS, MODEL_URL as gesture_url
+        target = root / "models/gestures"
+        for name, digest in MODELS.items():
+            download(target / (name + ".task"), gesture_url.format(name), digest)
+        (target / "provenance.json").write_text(json.dumps({
+            "estimatorVersion": MEDIAPIPE_VERSION, "sourceLicense": license_url,
+            "models": {k: {"url": gesture_url.format(k), "sha256": v} for k, v in MODELS.items()},
+        }, indent=2) + "\n", encoding="utf-8")
+    if not pose_depth:
+        return
+    download(cache / MODEL_FILENAME, MODEL_URL, MODEL_SHA256)
     (cache / "provenance.json").write_text(json.dumps({
         "estimatorVersion": MEDIAPIPE_VERSION,
         "model": {"url": MODEL_URL, "revision": MODEL_REVISION, "sha256": MODEL_SHA256},
@@ -186,23 +202,24 @@ def main():
     parser.add_argument("--sam2", action="store_true", help="Set up SAM 2.1 Tiny")
     parser.add_argument("--dwpose", action="store_true", help="Set up OpenCV DWPose; no ONNX Runtime required")
     parser.add_argument("--pose-depth", action="store_true", help="Set up optional MediaPipe Full body depth")
+    parser.add_argument("--gestures", action="store_true", help="Set up local face and hand detail tracking")
     args = parser.parse_args()
-    if not (args.check or args.core or args.sam2 or args.dwpose or args.pose_depth):
-        parser.error("Choose --check, --core, --sam2, --dwpose and/or --pose-depth")
+    if not (args.check or args.core or args.sam2 or args.dwpose or args.pose_depth or args.gestures):
+        parser.error("Choose --check, --core, --sam2, --dwpose, --pose-depth or --gestures")
     root = Path(os.environ["LOCALAPPDATA"]) / "CodexPetGenerator"
     sys.path.insert(0, str(root / "deps"))
     if (root / "deps").is_dir():
         site.addsitedir(str(root / "deps"))
     os.environ["SAM2_BUILD_CUDA"] = "0"
     sam, dw = args.sam2, args.dwpose
-    if not (sam or dw or args.core or args.pose_depth):
+    if not (sam or dw or args.core or args.pose_depth or args.gestures):
         sam = dw = True
     if not args.check:
         if sam and shutil.which("git") is None:
             parser.error("Git is required for optional --sam2 setup")
         (root / "deps").mkdir(parents=True, exist_ok=True)
-        setup(root, sam, dw, pose_depth=args.pose_depth)
-    report = check(root, sam, dw, pose_depth=args.pose_depth)
+        setup(root, sam, dw, pose_depth=args.pose_depth, gestures=args.gestures)
+    report = check(root, sam, dw, pose_depth=args.pose_depth, gestures=args.gestures)
     print(json.dumps(report, indent=2))
     return 0 if report["passed"] else 1
 

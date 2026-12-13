@@ -45,7 +45,7 @@ class BinaryModel:
         self.doc['accessors'].append(entry)
         return len(self.doc['accessors'])-1
 
-    def material(self, rgba, name, double_sided=False):
+    def material(self, rgba, name, double_sided=False, hand=False):
         stream = BytesIO()
         Image.fromarray(rgba).save(stream, format='PNG')
         view = self.buffer_view(stream.getvalue())
@@ -56,6 +56,10 @@ class BinaryModel:
         # Preserve the painted lighting in the source; the same pigment also supplies the shade.
         toon = dict(specVersion='1.0', shadeColorFactor=[1., 1., 1.], shadeMultiplyTexture=texture,
                     shadingToonyFactor=.95, outlineWidthMode='none', parametricRimFresnelPowerFactor=5.)
+        if hand:
+            toon.update(shadeColorFactor=[.70,.50,.44], shadingToonyFactor=.48,
+                        outlineWidthMode='worldCoordinates', outlineWidthFactor=.0019,
+                        outlineColorFactor=[.115, .039, .025], outlineLightingMixFactor=.22)
         self.doc['materials'].append(dict(name=name, alphaMode='MASK', alphaCutoff=.15, doubleSided=double_sided,
             pbrMetallicRoughness=dict(baseColorTexture=texture, metallicFactor=0., roughnessFactor=1.),
             extensions={'VRMC_materials_mtoon': toon}))
@@ -155,7 +159,7 @@ def build(parts_file, output, rig_file=None):
     from .image_sections import build_sections
     from .image_drape import build_drape
     from .image_fabric import build_fabric, sleeve_clearance
-    from .image_hand import build_hand
+    from .image_hand import bind_fingers, build_hand, finger_joints
     from .image_ownership import check_views
     from .image_registration import bake_side, fit_front, seat_accessory, seat_cuff
     from scipy.ndimage import distance_transform_edt
@@ -196,6 +200,12 @@ def build(parts_file, output, rig_file=None):
     meters = 1.3 / figure_height
     units = np.array([meters, -meters, meters])
     parents = {k: PARENTS[k] for k in rest}
+    digits = {}
+    for part in source['parts']:
+        form = part.get('handForm')
+        if form and form.get('articulated'):
+            for key, parent, xyz in finger_joints(form, rest):
+                rest[key], parents[key], digits[key] = xyz, parent, form['wrist']
     part_names = [p['id'] for p in source['parts']]
     if len(part_names) != len(set(part_names)) or not part_names:
         raise ValueError('Expected unique, nonempty image part identifiers')
@@ -227,6 +237,9 @@ def build(parts_file, output, rig_file=None):
         fitted, _ = fit_neck_height(np.array(list(rest.values()), dtype=float), neck_fit)
         bind_rest = dict(zip(keys, fitted, strict=True))
     target, rotations = arm_rest_transforms(bind_rest)
+    for key, wrist in digits.items():
+        rotations[key] = rotations[wrist]
+        target[key] = target[wrist]+rotations[wrist] @ (bind_rest[key]-bind_rest[wrist])
     world = (np.array(list(target.values()))-origin)*units
     rest_array = np.array(list(bind_rest.values()))
     target_array = np.array(list(target.values()))
@@ -354,7 +367,9 @@ def build(parts_file, output, rig_file=None):
         binding = part.get('attachTo') if part.get('inheritSkin') else part['id']
         bones = springs.get(binding, source['parts'][part_names.index(binding)]['bones'])
         ids, weights = part_weights(position, bones, keys, rest)
-        if 'joint_blend' in region:
+        if 'digits' in region:
+            bind_fingers(region['digits'], part['handForm'], keys, ids, weights)
+        elif 'joint_blend' in region:
             mix = region['joint_blend']
             ids[:, :2] = [keys.index(bone) for bone in bones]
             weights[:, 0] = 1. - mix
@@ -398,7 +413,8 @@ def build(parts_file, output, rig_file=None):
                 continue
             indices = triangles[:, [0,2,1]].ravel()
             index = mesh.accessor(indices, 'SCALAR', 5125, '<u4', 34963)
-            material = mesh.material(region[face+'_rgba'], part['id']+' '+face, region.get('double_sided', False))
+            material = mesh.material(region[face+'_rgba'], part['id']+' '+face, region.get('double_sided', False),
+                                     hand='digits' in region)
             chart_uv = region.get(face+'_uv')
             attributes = a if chart_uv is None else dict(a,TEXCOORD_0=mesh.accessor(chart_uv,'VEC2',5126,'<f4',34962))
             draws.append(dict(attributes=attributes, indices=index, material=material))
@@ -424,7 +440,7 @@ def build(parts_file, output, rig_file=None):
     clearance = sleeve_clearance(source['parts'], regions, rest, meters)
     if clearance:
         doc.setdefault('extras', {})['petgenSleeveFit'] = clearance
-    human = {key: dict(node=keys.index(key)) for key in PARENTS if key in rest}
+    human = {key: dict(node=i) for i, key in enumerate(keys) if key in PARENTS or key in digits}
     meta = dict(name=source.get('name', output.stem), version='1.0', authors=[source.get('author','Local user')],
                 licenseUrl='https://vrm.dev/licenses/1.0/', avatarPermission='onlyAuthor',
                 allowRedistribution=False, modification='allowModification')

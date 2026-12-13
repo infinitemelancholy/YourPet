@@ -12,6 +12,7 @@ from scipy.spatial.transform import Rotation
 from .motion_reference import MAX_ROTATION_BRIDGE_MS, compile_observed_motion
 from .project import sha256
 from .vrm_library import parse_glb
+from .vrm_gestures import EXPRESSIONS, apply_gestures
 
 
 _BASIS = np.diag([1., -1., 1.])
@@ -95,7 +96,7 @@ def _prepare_row(row, index, image_size):
     return {**row, 'observations': [{**person, 'joints': list(joints.values())}]}, joints
 
 
-def _write_vrma(output, rig, times, locals_, source, travel=None):
+def _write_vrma(output, rig, times, locals_, source, travel=None, expressions=None):
     names = rig['joint_names']
     parents = rig['joint_parents']
     nodes = [{'name': name, 'translation': (_BASIS @ offset).tolist()}
@@ -132,6 +133,17 @@ def _write_vrma(output, rig, times, locals_, source, travel=None):
         positions = (travel + rig['joint_rest'][0]) @ _BASIS
         channels.append(dict(sampler=len(samplers), target=dict(node=0, path='translation')))
         samplers.append(dict(input=clock, output=accessor(positions, 'VEC3'), interpolation='LINEAR'))
+    preset = {}
+    if expressions is not None:
+        for name, weights in zip(EXPRESSIONS, expressions.T, strict=True):
+            # VRMA stores expression weight in the x component of a translation.
+            index = len(nodes)
+            nodes.append(dict(name=name))
+            preset[name] = dict(node=index)
+            values = np.zeros((len(times), 3))
+            values[:, 0] = weights
+            channels.append(dict(sampler=len(samplers), target=dict(node=index, path='translation')))
+            samplers.append(dict(input=clock, output=accessor(values, 'VEC3'), interpolation='LINEAR'))
     if not channels:
         raise ValueError('Selected observations did not produce any movement')
 
@@ -146,6 +158,9 @@ def _write_vrma(output, rig, times, locals_, source, travel=None):
         buffers=[dict(byteLength=len(binary))], bufferViews=views, accessors=accessors,
         extras=dict(referenceMotion=source),
     )
+    if preset:
+        document['extensions'][extension]['expressions'] = dict(preset=preset)
+        document['scenes'][0]['nodes'].extend(value['node'] for value in preset.values())
     gltf = json.dumps(document, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
     gltf += b' ' * (-len(gltf) % 4)
     with NamedTemporaryFile(dir=output.parent, suffix='.vrma', delete=False) as handle:
@@ -161,7 +176,7 @@ def _write_vrma(output, rig, times, locals_, source, travel=None):
             candidate.replace(output)
         finally:
             candidate.unlink(missing_ok=True)
-    return list(dict.fromkeys(names[row['target']['node']] for row in channels))
+    return list(dict.fromkeys(nodes[row['target']['node']]['name'] for row in channels))
 
 
 def _steady_directions(poses, timestamps, rig, arm_weights=None):
@@ -295,7 +310,8 @@ def _direction_coverage(frames, directions, start, bones, breaks):
 
 
 def build_motion(observations, model, output, *, actor_track_id=None, selection=None,
-                 score_threshold=.45, broad_feet=False, stabilize=False, weight_shift=False, on_pose=None):
+                 score_threshold=.45, broad_feet=False, stabilize=False, weight_shift=False, on_pose=None,
+                 measure=None, face_plane=None):
     """Retarget a numeric analyze-motion artifact; return source and coverage evidence.
 
     A review may specify {sourceFrameId: observationIndex}; null and absent
@@ -314,6 +330,8 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
     if selection is not None and set(selection) - {row['sourceFrameId'] for row in frames}:
         raise ValueError('Selection includes source frames outside the observations')
     rig = _rest_rig(model)
+    if face_plane is not None:
+        rig['face_plane'] = face_plane
     joint_map = {**_TORSO, **{f'{side}{bone}': f'{side}_{landmark}'
                              for side in ('left', 'right') for bone, landmark in _LIMBS.items()}}
     joint_map = {key: value for key, value in joint_map.items() if key in rig['joint_names']}
@@ -322,6 +340,7 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
     fitted = Counter()
     tracks = Counter()
     solved = {}
+    detail_counts = Counter(face=0, eyeLine=0, left3D=0, right3D=0, left2D=0, right2D=0)
     directions = {}
     source_breaks = set()
     start = float(frames[0]['ptsMs'])
@@ -351,6 +370,8 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
                     raise ValueError(f'Actor identity changed at {frame_id}; provide a reviewed selection')
             tracks[candidates[index].get('actorTrackId')] += 1
             prepared, joints = _prepare_row(row, index, (row['width'], row['height']))
+            if measure is not None:
+                prepared['details'] = measure(row, joints, score_threshold)
             chosen.append(prepared)
             if on_pose is not None:
                 on_pose((row['ptsMs']-start)/1000., joints, score_threshold)
@@ -366,6 +387,7 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
         poses = np.array([frame['localRotations'] for frame in samples])
         breaks = [bool(frame.get('interpolationBreakBefore')) for frame in samples]
         displacements = np.zeros((count, 3))
+        expressions = np.zeros((count, len(EXPRESSIONS)))
         weights = np.ones(poses.shape[:2]) if support else None
         arm_weight = {'direct': 1., 'supported': .75}
         for i, evidence in enumerate(motion['observationEvidence']):
@@ -398,10 +420,12 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
                     from .vrm_dance import articulate
                     displacements[lo:hi] = articulate(chosen[lo:hi], poses[lo:hi], rig, score_threshold,
                                                      broad_feet=broad_feet)
-        for frame, pose, cut, shift in zip(samples, poses, breaks, displacements, strict=True):
+                    expressions[lo:hi] = apply_gestures(chosen[lo:hi], poses[lo:hi], rig, score_threshold,
+                                                       detail_counts)
+        for frame, pose, cut, shift, face in zip(samples, poses, breaks, displacements, expressions, strict=True):
             if cut:
                 source_breaks.add(frame['sourceFrameId'])
-            solved[frame['sourceFrameId']] = pose, cut, shift
+            solved[frame['sourceFrameId']] = pose, cut, shift, face
     if not solved:
         raise ValueError('No selected detected-person observations')
     terminal = float(frames[-1]['ptsMs']) + float(frames[-1]['durationMs'])
@@ -409,7 +433,8 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
     if not np.isfinite(source_times).all() or np.any(np.diff(source_times.astype(np.float32)) <= 0):
         raise ValueError('Source frame exposure times must strictly increase')
     previous = np.broadcast_to(np.eye(3), (len(rig['joint_names']), 3, 3))
-    times, locals_, travel = [], [], []
+    times, locals_, travel, faces = [], [], [], []
+    face = np.zeros(len(EXPRESSIONS))
     shift = np.zeros(3)
     last_shot, last_observed = None, False
     for time, row in zip(source_times, frames):
@@ -419,14 +444,17 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
                 times.append(time - min(.001, (time - times[-1]) * .5))
                 locals_.append(previous)
                 travel.append(shift)
-            previous, _, shift = match
+                faces.append(face)
+            previous, _, shift, face = match
         times.append(time)
         locals_.append(previous)
         travel.append(shift)
+        faces.append(face)
         last_shot, last_observed = row['shotId'], match is not None
     times.append(source_times[-1])
     locals_.append(previous)
     travel.append(shift)
+    faces.append(face)
     source = dict(sourceSha256=report.get('sourceSha256'), sourceFirstPtsMs=start, sourceEndPtsMs=terminal,
                   stabilized=stabilize, broadFeet=broad_feet, scoreThreshold=score_threshold,
                   sourceFrames=len(frames), observedFrames=len(solved), heldFrames=len(frames) - len(solved),
@@ -437,7 +465,9 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
         _orient_broad_feet(samples, rig)
     if weight_shift:
         source['weightShift'] = True
-    animated = _write_vrma(output, rig, times, samples, source, np.array(travel) if weight_shift else None)
+        source['gestureCoverage'] = dict(modelsAvailable=measure is not None, **detail_counts)
+    animated = _write_vrma(output, rig, times, samples, source, np.array(travel) if weight_shift else None,
+                           np.array(faces) if detail_counts['face'] else None)
     bones = [name for name in joint_map if name.endswith(('Arm', 'Leg'))]
     coverage = _direction_coverage(frames, directions, start, bones, source_breaks)
     return dict(output=str(output), sha256=sha256(output), modelSha256=sha256(model),

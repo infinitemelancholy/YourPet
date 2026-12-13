@@ -1,5 +1,6 @@
 import { Mesh, ShaderMaterial, SRGBColorSpace, Texture, Vector2, Vector3, Vector4 } from 'three'
 import type { VRM } from '@pixiv/three-vrm'
+import type { VRMAnimation } from '@pixiv/three-vrm-animation'
 
 // Draw in the skinned front material's coordinates. The original face, hair,
 // hands and lighting still go through the same depth and shading passes.
@@ -7,7 +8,8 @@ const faceShader = /* glsl */ `
 uniform vec4 petEyes;
 uniform vec2 petMouth;
 uniform vec3 petRadii;
-uniform vec4 petMood; // smile, joy, surprise, eyelid
+uniform vec4 petMood; // smile, mouth opening, surprise, brow lift
+uniform vec2 petLids;
 uniform vec2 petGaze;
 uniform bool petCompact;
 
@@ -24,7 +26,8 @@ vec3 petExpression(vec3 base, vec2 tex) {
   vec2 p = (axis*(pos-eye))/petRadii.xy;
   vec2 m = axis*(pos-petMouth)/petRadii.x;
   float aa = clamp(0.60*fwidth(p.y), 0.018, 0.16);
-  float smile = petMood.x, joy = petMood.y, surprise = petMood.z, shut = petMood.w;
+  float smile = petMood.x, joy = petMood.y, surprise = petMood.z;
+  float shut = eye.x < petEyes.z ? petLids.x : petLids.y;
   vec3 ink = vec3(.053,.016,.024);
   vec3 skin = texture2D(map,(petMouth+vec2(0.,-.48*petRadii.y))/size).rgb;
   if (petCompact) {
@@ -40,7 +43,7 @@ vec3 petExpression(vec3 base, vec2 tex) {
     float iris = 1.-smoothstep(.28,.76,length(p));
     vec2 local = (pos-eye)*(1.-surprise*.115*iris)-petGaze*iris*petRadii.xy;
     base = mix(base, texture2D(map, (eye+local)/size).rgb, iris);
-    float arc = mix(.22-.29*p.x*p.x, -.21+.64*p.x*p.x, joy);
+    float arc = mix(.22-.29*p.x*p.x, -.21+.64*p.x*p.x, smile);
     float lid = mix(-1.22,arc,shut);
     float lower = mix(1.18,arc,shut);
     float mask = 1.-smoothstep(.96,1.29,length(p*vec2(.94,1.)));
@@ -53,7 +56,7 @@ vec3 petExpression(vec3 base, vec2 tex) {
       float outer = sign(eye.x-petMouth.x)*p.x;
       float wing = softEdge(abs(p.y-lid+.075)-.043,aa)*softEdge(abs(outer-.76)-.087,aa);
       lash = max(lash,wing);
-      float brow = softEdge(abs(p.y+.86+.14*surprise-.32*p.x*p.x)-.042,aa)*
+      float brow = softEdge(abs(p.y+.86+.14*petMood.w-.32*p.x*p.x)-.042,aa)*
                    softEdge(abs(p.x)-.47,aa);
       base = mix(base,ink,.39*brow*shut);
     }
@@ -62,10 +65,11 @@ vec3 petExpression(vec3 base, vec2 tex) {
     base = mix(base,vec3(1.),gleam*(1.-shut)*max(.58*smile,surprise));
   }
 
-  float mood = max(smile,surprise);
+  float mood = max(max(smile,surprise),joy);
   if (mood>.001 && length(m)<max(1.65,petRadii.z/petRadii.x+.36)) {
     float rest = petRadii.z/petRadii.x;
     float halfWidth = mix(rest,max(.58,rest*.83),smile);
+    halfWidth = mix(halfWidth,min(halfWidth,.52),joy*(1.-smile));
     halfWidth = mix(halfWidth, max(.20,rest*.28), surprise);
     float x = m.x / halfWidth;
     float curve = max(0.,1.-x*x);
@@ -103,6 +107,7 @@ vec3 petExpression(vec3 base, vec2 tex) {
 const portraitShader = /* glsl */ `
 uniform sampler2D petPaint;
 uniform vec4 petMood;
+uniform vec2 petLids;
 uniform vec2 petTile;
 uniform vec4 petEyes;
 uniform vec2 petMouth;
@@ -123,11 +128,11 @@ vec3 petExpression(vec3 base, vec2 uv) {
   vec2 local = (axis*(pos-eye))/petRadii.xy;
   float iris = 1.-smoothstep(.23,.70,length(local));
   base = mix(base,texture2D(map,uv-petGaze*iris*petRadii.xy/size).rgb,iris);
-  float shut = petMood.w;
+  float shut = eye.x < petEyes.z ? petLids.x : petLids.y;
   if (shut>.001 && length(local)<1.68) {
     // Slide the painted lashes over a stationary iris. The upper lid
     // travels farther, while the lower lid rises with the cheek.
-    float happy = smoothstep(.38,.92,petMood.y);
+    float happy = smoothstep(.38,.92,petMood.x);
     float x = local.x;
     float x2 = min(1.,x*x);
     float openTop = -.81+.54*x2;
@@ -186,6 +191,7 @@ export async function bindFace(vrm: VRM, points: number[], paint?: ArrayBuffer) 
     portrait.needsUpdate = true
   }
   const mood = new Vector4(0, 0, 0, 0)
+  const lids = new Vector2()
   const gaze = new Vector2()
   let attached = false
   vrm.scene.traverse(object => {
@@ -203,7 +209,7 @@ export async function bindFace(vrm: VRM, points: number[], paint?: ArrayBuffer) 
           petMouth: { value: new Vector2().fromArray(points, 4) },
           petRadii: { value: new Vector3().fromArray(points, 6) },
           petTile: { value: tile }, petPaint: { value: portrait },
-          petMood: { value: mood }, petGaze: { value: gaze }, petCompact: { value: compact },
+          petMood: { value: mood }, petLids: { value: lids }, petGaze: { value: gaze }, petCompact: { value: compact },
         })
         // The generator uses the same texture for lit and shaded MToon paint.
         shader.fragmentShader = shader.fragmentShader
@@ -216,23 +222,41 @@ export async function bindFace(vrm: VRM, points: number[], paint?: ArrayBuffer) 
     }
   })
   if (!attached) throw new Error('No generated front face material for these landmarks')
+  const signals = new Map<string, (time: number) => number>()
+  function setMotion(motion?: VRMAnimation) {
+    signals.clear()
+    motion?.expressionTracks.preset.forEach((track, name) => {
+      const curve = track.InterpolantFactoryMethodLinear()
+      signals.set(name, time => curve.evaluate(time)[0])
+    })
+  }
   function update(time: number, dancing: boolean, touch: number) {
     const t = time % 13
     const reaction = pulse(touch, 0, 2.1, .26)
-    const smile = Math.max(reaction, pulse(t, .55, 4.72, .82) + pulse(t, 8.1, 11.65, .8))
-    const joy = Math.max(pulse(touch, .12, 1.72, .33), pulse(t, 2, 4.1, .48) + .63 * pulse(t, 9.28, 10.72, .45))
-    const surprise = dancing ? 0 : pulse(t, 5.52, 6.82, .36) * (1 - reaction)
+    const value = (name: string) => signals.get(name)?.(time) ?? 0
+    const tracked = dancing && signals.size > 0
+    const smile = Math.max(reaction, tracked ? value('happy') : pulse(t, .55, 4.72, .82) + pulse(t, 8.1, 11.65, .8))
+    const joy = Math.max(pulse(touch, .12, 1.72, .33), tracked ? value('aa') :
+      pulse(t, 2, 4.1, .48) + .63 * pulse(t, 9.28, 10.72, .45))
+    const lift = dancing ? value('surprised') : pulse(t, 5.52, 6.82, .36) * (1 - reaction)
+    const surprise = tracked ? lift * joy : lift
     const shut = Math.max(pulse(touch, .32, .95, .16), dancing ? 0 : pulse(t, 3.16, 3.61, .15),
-      blinkAt(time) * (1 - surprise))
-    gaze.set(.12 * (pulse(t, .24, 1.9, .19) - pulse(t, 5.03, 6.89, .17)),
-      .069 * (pulse(t, 7.25, 8.9, .24) - surprise))
-    mood.set(smile, joy, surprise, shut)
+      tracked ? value('blink') : blinkAt(time) * (1 - surprise))
+    // Texture coordinates start at viewer left, the performer's anatomical right.
+    lids.set(Math.max(shut, value('blinkRight')), Math.max(shut, value('blinkLeft')))
+    if (tracked) {
+      gaze.set(.22 * (value('lookLeft') - value('lookRight')), .17 * (value('lookDown') - value('lookUp')))
+    } else {
+      gaze.set(.12 * (pulse(t, .24, 1.9, .19) - pulse(t, 5.03, 6.89, .17)),
+        .069 * (pulse(t, 7.25, 8.9, .24) - surprise))
+    }
+    mood.set(smile, joy, surprise, lift)
     if (portrait) {
       const frame = surprise > .52 ? 5 : joy > .46 ? 2 : smile > .3 ? 1 : 0
       tile.set(frame % 3, Math.floor(frame / 3))
     }
   }
-  return { update, dispose() {
+  return { update, setMotion, dispose() {
     portrait?.dispose()
     portrait?.image.close()
   } }

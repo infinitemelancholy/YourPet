@@ -18,6 +18,12 @@ Segmentation:
   distribution's license files in the external dependencies directory.
 
 Motion reference analysis:
+- MediaPipe Tasks runtime (Apache-2.0) and separately downloaded Face
+  Landmarker and Hand Landmarker model bundles. See the model cards and
+  terms linked from each model overview.
+  https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE
+  https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker
+  https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker
 - Optional MediaPipe Pose Landmarker runtime and Full pose model: Apache-2.0.
   https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE
   https://huggingface.co/litert-community/MediaPipe-PoseLandmarker-Full/tree/e356612f3ba14ec42a14f14d0d7d0a14d450de59

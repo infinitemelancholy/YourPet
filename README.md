@@ -28,13 +28,13 @@ $source = (Resolve-Path 'skills/yourpet').Path
 python "$source/scripts/install_skill.py" --source "$source"
 ```
 
-Prepare the installed copy once. The first run downloads dependencies and pose models and builds the player and motion fitter.
+Prepare the installed copy once. The first run downloads dependencies and the body, hand and face models. It also builds the player and motion fitter.
 
 ```powershell
 $codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
 $skill = Join-Path $codexHome 'skills/yourpet'
 $pet = Join-Path $skill 'scripts/pet.py'
-python "$skill/scripts/setup_models.py" --core --dwpose
+python "$skill/scripts/setup_models.py" --core --dwpose --gestures
 python $pet vrm-setup
 ```
 
@@ -62,6 +62,12 @@ For an example of framing, see [Mónica signing Spanish Sign Language by WIKITON
 
 Keep the original frame rate. The exporter samples a 60 fps timeline. It cannot recover details hidden by blur, cuts or occlusion. Check short expressions, hand contact and fast turns against the source before installing a character.
 
+### What the player can reproduce
+
+For a humanoid, YourPet estimates which side of each hand faces the camera, bends the wrist and curls the five fingers separately. The face follows the performer's head tilt, eyelids, gaze, smile and mouth opening. A close-up can drive a wink while the arms rest. Compact mascots keep their original paws. Imported models can only play the joints and expressions they provide.
+
+The [hand](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker) and [face](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker) models run locally. Check `motion.gestureCoverage` for the number of source frames with usable measurements. When a hand turns edge-on or disappears, the player may lose the palm direction or finger pose. Long sleeves and short arms can change where the fingers meet the face.
+
 ## Command line
 
 The CLI returns JSON. Run the following commands in the same PowerShell session as the installation step. Replace the example file names with local paths.
@@ -86,6 +92,7 @@ The chat workflow handles the artwork and selection steps. When using the CLI di
 $result = python $pet from-chat @pair --sheet 'parts.png' | ConvertFrom-Json
 if ($result.status -eq 'rendered') {
     $result.output.path
+    $result.motion.gestureCoverage
     $result.checks | ConvertTo-Json -Depth 8
     python $pet vrm-preview --library $result.library --revision $result.revision
 }

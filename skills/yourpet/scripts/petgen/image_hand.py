@@ -5,7 +5,13 @@ from skimage.measure import marching_cubes
 from .image_volume import _normals
 
 
-def build_hand(form, rest, footprint):
+FINGERS = (
+    ('Little', -.33, .79, -.055), ('Ring', -.12, .91, -.015),
+    ('Middle', .10, .94, .01), ('Index', .31, .85, .04),
+)
+
+
+def _basis(form, rest):
     wrist = rest[form['wrist']]
     tip = np.asarray(form['tip'], dtype=float)
     direction = tip - wrist
@@ -22,8 +28,55 @@ def build_hand(form, rest, footprint):
     normal_axis = np.cross(transverse, direction)
     if normal_axis[2] < 0:
         normal_axis = -normal_axis
+    return wrist, direction*length, transverse*width, normal_axis, width
 
-    step = .026
+
+def finger_joints(form, rest):
+    wrist, along, across, _, _ = _basis(form, rest)
+    side = form['wrist'][:-4]
+    for digit, lateral, finish, spread in (*FINGERS, ('Thumb', .30, .58, .33)):
+        thumb = digit == 'Thumb'
+        start = .22 if thumb else .45
+        segments = ('Metacarpal','Proximal','Distal') if thumb else ('Proximal','Intermediate','Distal')
+        parent = form['wrist']
+        for name, t in zip(segments, (.09, .48, .83)):
+            key = side+digit+name
+            yield key, parent, wrist+along*(start+(finish-start)*t)+across*(lateral+spread*t)
+            parent = key
+
+
+def bind_fingers(local, form, keys, ids, weights):
+    """Blend along each digit, keeping the palm rigid at the rotating cuff."""
+    x, y = local[:, :2].T
+    thumb = (x > .40) & (y < .72)
+    order = np.argmin(abs(x[:, None]-np.array([k[1] for k in FINGERS])), axis=1)
+    order[thumb] = 4
+    ids[:] = 0
+    weights[:] = 0.
+    ids[:, 0] = keys.index(form['wrist'])
+    weights[:, 0] = 1.
+    for j, (digit, lateral, finish, spread) in enumerate((*FINGERS, ('Thumb', .30, .58, .33))):
+        start = .22 if j == 4 else .45
+        t = ((y-start)*(finish-start)+(x-lateral)*spread) / ((finish-start)**2+spread**2)
+        segments = ('Metacarpal','Proximal','Distal') if j == 4 else ('Proximal','Intermediate','Distal')
+        parent = form['wrist']
+        for name, center in zip(segments, (.09, .48, .83)):
+            key = form['wrist'][:-4]+digit+name
+            blend = np.clip((t-center)/.32+.5, 0., 1.)
+            if j == 4:
+                blend *= np.clip((x-.40)/.12, 0., 1.)
+            hit = (order == j) & (blend > 0)
+            f = blend[hit]**2*(3.-2.*blend[hit])
+            ids[hit, :2] = keys.index(parent), keys.index(key)
+            weights[hit, 0], weights[hit, 1] = 1.-f, f
+            parent = key
+
+
+def build_hand(form, rest, footprint):
+    wrist, along, across, normal_axis, width = _basis(form, rest)
+    articulated = form.get('articulated', False)
+
+    step = .039 if articulated else .026
     lower = np.array([-.77, -.38, -.34])
     axes = [np.arange(a, b, step) for a, b in zip(lower, [.95, 1.14, .35])]
     x, y, z = np.meshgrid(*axes, indexing='ij')
@@ -37,13 +90,14 @@ def build_hand(form, rest, footprint):
         t = np.clip(((x-x0)*dx + (y-y0)*dy)/(dx*dx+dy*dy), 0., 1.)
         return (np.sqrt(((x-x0-t*dx)/rx)**2 + ((y-y0-t*dy)/(.72*rx))**2
                         + ((z-.025*t)/rz)**2) - 1.) * min(rx, rz)
-    field = join(oval(0., .33, 0., .47, .34, .155), oval(-.02, .018, 0., .26, .32, .125), .06)
-    for lateral, finish, spread in [(-.33, .79, -.055), (-.12, .91, -.015), (.10, .94, .01), (.31, .85, .04)]:
-        field = join(field, finger(lateral, .45, lateral+spread, finish, .116, .082), .042)
+    cuff = oval(0., 0., 0., .325, .25, .24) if articulated else oval(-.02, .018, 0., .26, .32, .125)
+    field = join(oval(0., .33, 0., .47, .34, .155), cuff, .06)
+    for _, lateral, finish, spread in FINGERS:
+        field = join(field, finger(lateral, .45, lateral+spread, finish, .104 if articulated else .116, .082), .042)
     field = join(field, finger(.30, .22, .63, .58, .13, .094), .07)
     vertices, faces, _, _ = marching_cubes(field.astype('f4'), level=0., spacing=(step, step, step))
     local = vertices + lower
-    xyz = (wrist + local[:, :1]*width*transverse + local[:, 1:2]*length*direction
+    xyz = (wrist + local[:, :1]*across + local[:, 1:2]*along
            + local[:, 2:3]*width*normal_axis)
     normals = _normals(xyz, faces)
     if np.sum((xyz-xyz.mean(axis=0))*normals) < 0.:
@@ -58,6 +112,25 @@ def build_hand(form, rest, footprint):
     paint[:, :, 3] = 255
     side = ((normals[faces].mean(axis=1) @ normal_axis) < 0.).astype(np.uint8)
     weight = np.clip((local[:, 1]+.24)/.37, 0., 1.)
-    return dict(positions=xyz, normals=normals, triangles=faces, uv=mapping, face_material=side,
+    region = dict(positions=xyz, normals=normals, triangles=faces, uv=mapping, face_material=side,
                 front_rgba=paint, back_rgba=paint, support=footprint, fit_to_front=False,
                 joint_blend=weight*weight*(3.-2.*weight))
+    if articulated:
+        region['digits'] = local
+        u, v = gx*1.72-.77, gy*1.52-.38
+        finger_edge = np.zeros_like(v)
+        for _, lateral, finish, spread in FINGERS:
+            ray = lateral+spread*np.clip((v-.45)/(finish-.45), 0., 1.)
+            finger_edge = np.maximum(finger_edge, np.exp(-((u-ray)/.085)**4))
+        edge = (1.-finger_edge)*np.clip((v-.5)/.13, 0., 1.)
+        paint[:, :, :3] = np.clip(paint[:, :, :3]-edge[:, :, None]*[35, 59, 52], 0, 255)
+        palm = paint.copy()
+        crease = np.exp(-((v-.42-.21*u*u)/.019)**2)*np.exp(-(u/.37)**6)
+        thenar = np.exp(-((u-.13-1.65*(v-.22)**2)/.026)**2)*np.exp(-((v-.26)/.18)**4)
+        shade = (crease+.84*thenar)[:, :, None]
+        palm[:, :, :3] = np.clip(paint[:, :, :3]-shade*[36, 52, 46]-[1, 5, 6], 0, 255)
+        region['back_rgba'] = palm
+        for _, lateral, finish, spread in FINGERS:
+            nail = np.exp(-(((u-lateral-spread)/.065)**2+((v-finish+.026)/.059)**2)**2)
+            paint[:, :, :3] = np.clip(paint[:, :, :3]+nail[:, :, None]*[14, 9, 14], 0, 255)
+    return region

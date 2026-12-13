@@ -1,0 +1,73 @@
+import json
+from pathlib import Path
+import struct
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'skills/yourpet/scripts'))
+from petgen.image_hand import build_hand, bind_fingers, finger_joints
+from petgen.vrm_gestures import EXPRESSIONS, apply_gestures
+from petgen.vrm_reference_motion import _write_vrma
+
+
+class GestureTest(unittest.TestCase):
+    def test_rotating_hand_keeps_opposite_paint_and_articulated_fingertips(self):
+        rest = {'rightHand': np.array([0., 0., 0.])}
+        form = dict(wrist='rightHand', tip=[0., 75., 0.], palmWidth=48., thumbSide=1,
+                    skin=[215, 158, 106], articulated=True)
+        joints = list(finger_joints(form, rest))
+        keys = [*rest]+[name for name, _, _ in joints]
+        self.assertEqual(len(set(keys)), 16)
+        mesh = build_hand(form, rest, None)
+        self.assertFalse(np.array_equal(mesh['front_rgba'], mesh['back_rgba']))
+        ids = np.zeros((len(mesh['digits']), 4), dtype=int)
+        weights = np.zeros_like(ids, dtype=float)
+        bind_fingers(mesh['digits'], form, keys, ids, weights)
+        np.testing.assert_allclose(weights.sum(axis=1), 1.)
+        self.assertEqual(set(ids[weights > .5]), set(range(len(keys))))
+
+    def test_single_eye_action_and_palm_rotation_without_visible_legs(self):
+        names = ['hips','head','leftLowerArm','leftHand','rightLowerArm','rightHand']
+        rig = dict(joint_names=names, joint_parents=np.array([-1,0,0,2,0,4]),
+                   joint_offsets=np.zeros((len(names),3)))
+        face = dict(eyeBlinkLeft=.89, eyeBlinkRight=.01, apertureLeft=.04, apertureRight=.38,
+                    jawOpen=.3, lipGap=.34, mouthSmileLeft=.7, mouthSmileRight=.6, browInnerUp=.15,
+                    eyeLookInLeft=0., eyeLookInRight=0., eyeLookOutLeft=0., eyeLookOutRight=0.,
+                    eyeLookUpLeft=0., eyeLookUpRight=0., eyeLookDownLeft=0., eyeLookDownRight=0.)
+        points = [dict(name=key, x=x, y=y, score=.95) for key, x, y in
+                  [('left_eye',105,60), ('right_eye',65,50)]]
+        rows = [dict(ptsMs=40*i, observations=[dict(joints=points)],
+                     details=dict(face=face, left=dict(facing=x, direction=np.array([1.,0.,0.]), curls=[0.]*5)))
+                for i,x in enumerate(np.linspace(-1, 1, 17))]
+        poses = np.tile(np.eye(3), (len(rows),len(names),1,1))
+        from collections import Counter
+        counts = Counter()
+        curves = apply_gestures(rows, poses, rig, .45, counts)
+        self.assertEqual(counts['left3D'], len(rows))
+        self.assertTrue(np.all(curves[:, EXPRESSIONS.index('blinkLeft')] > .99))
+        self.assertEqual(curves[:, EXPRESSIONS.index('blinkRight')].max(), 0.)
+        self.assertGreater(poses[0, 1, 1, 0], .2)
+        self.assertGreater(poses[0, 3, 2, 2], .8)
+        self.assertLess(poses[-1, 3, 2, 2], -.8)
+        self.assertLess(np.max(abs(np.diff(poses[:, 3, 2, 2]))), .2)
+        np.testing.assert_allclose(poses[:, 5, 2, 2], 1.)
+        with TemporaryDirectory() as temp:
+            path = Path(temp)/'action.vrma'
+            _write_vrma(path, rig, np.arange(len(rows))*.04, poses, {}, expressions=curves)
+            data = path.read_bytes()
+            size = struct.unpack_from('<I', data, 12)[0]
+            doc = json.loads(data[20:20+size])
+            preset = doc['extensions']['VRMC_vrm_animation']['expressions']['preset']
+            self.assertEqual(set(preset), set(EXPRESSIONS))
+            animation = doc['animations'][0]
+            self.assertEqual(len({s['input'] for s in animation['samplers']}), 1)
+            for name, expected in [('blinkLeft',1.), ('blinkRight',0.)]:
+                node = preset[name]['node']
+                target = next(c for c in animation['channels'] if c['target']['node']==node)
+                self.assertEqual(target['target']['path'], 'translation')
+                accessor = doc['accessors'][animation['samplers'][target['sampler']]['output']]
+                offset = 28+size+doc['bufferViews'][accessor['bufferView']]['byteOffset']
+                self.assertEqual(struct.unpack_from('<3f', data, offset), (expected, 0., 0.))

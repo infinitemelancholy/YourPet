@@ -5,14 +5,14 @@ description: Create, refine, preview and install a local single-character deskto
 
 # YourPet
 
-Create a consistent animated pet from the user's character pictures, keep private work outside the source repository, and install a verified result into their existing Codex pet host.
+Create an animated pet from the user's character pictures. Keep private work outside the source repository. Show a preview before activating a verified result in a desktop window or the Codex pet host.
 
 ## Character image and action video in chat
 
 Use this path first for a new chibi pet with two attachments. Handle the intermediate work in Codex. The user supplies the character image and video. Keep the private workspace, generated artwork, subject choices, renders and rollback outside the repository. Use the installed skill directory as the working directory.
 
-1. Inspect the image and play the video, including the legs, shot changes and any overlap between dancers. Use the user's chosen subject. Choose `--body compact` for a single head-and-belly silhouette with two arms and two legs. Use the default humanoid for a distinct head, garment and limbs. Refer other topologies to the custom modeling path. Preserve existing projects and use the original-proportions workflow below if requested.
-2. Check dependencies with `python scripts/setup_models.py --check --core --dwpose`. Install missing ones with `python scripts/setup_models.py --core --dwpose` and run `python scripts/pet.py vrm-setup` once for the player and fitter. Check `python scripts/pet.py from-chat --help`.
+1. Inspect the image and play the HD video. Check eyelids, mouth, wrists and fingers at the fastest part of the action. Check the feet for a full dance. Identify shot changes and overlap with other people. Use the user's chosen subject. Choose `--body compact` for a single head-and-belly silhouette with two arms and two legs. Use the default humanoid for a distinct head, garment and limbs. Refer other topologies to the custom modeling path. Preserve existing projects and use the original-proportions workflow below if requested.
+2. Check dependencies with `python scripts/setup_models.py --check --core --dwpose --gestures`. Install missing ones with `python scripts/setup_models.py --core --dwpose --gestures` and run `python scripts/pet.py vrm-setup` once for the player and fitter. Check `python scripts/pet.py from-chat --help`.
 3. Run `python scripts/pet.py from-chat --image "<image>" --video "<video>"` with the chosen body type. For a new video, the default project directory can reuse cutouts, expressions, proportions and face coordinates from an earlier render of the exact same image. Check `artworkFrom` if present. Reuse requires one consistent design with a clear automated review. Explicit `--sheet` or `--workspace` keeps the choice local to that pair. With multiple designs, match the requested look and supply the corresponding sheet and measurements. On `needs_artwork`, use the image tool with the original image and the returned prompt, requesting transparency. Review the [humanoid](references/chat-sheet.md) or [compact](references/chat-compact.md) layout, identity, limb ownership, garment seams, hair silhouette and original colours. Regenerate incorrect pieces before building. Resume with the same attachments and `--sheet "<PNG>"`.
 
    Inspect reused artwork too. Check the number and placement of hair clips against the original. A clip pinned to the fringe should appear only on the front cutout. For separated braids or tails, look for a connected crown with transparent space between the locks below the nape. Watch both profiles and rear three-quarter views for duplicated ties, streaks or gaps during a turn.
@@ -26,6 +26,8 @@ Use this path first for a new chibi pet with two attachments. Handle the interme
    Check the [skinned surface contacts](references/vrm-motion-fit.md) in both modes. For nonzero `armHeadIntersectionFrames` or `armTorsoIntersectionFrames`, inspect the indicated side around `firstArmHeadIntersectionSeconds` or `firstArmTorsoIntersectionSeconds`. Look at the cuff as well as the hand. Check the resting shoulders and elbows from both profiles after returning from the dance. A compact face can be part of the torso.
 
    Compare the dancer's raised wrists with the fitted character at `checks.wristReview.firstReviewSeconds`. Report missed and extra above-eye samples separately, with the usable count for each hand. Check the full gesture, including the elbow, the fingertips and any intended reach above the crown. A cropped face or an occluded wrist can leave no comparable samples.
+
+   Compare `motion.gestureCoverage` with the requested action. Review each palm turn, finger curl, blink and smile at the same time in the source and player. For a wink, check which eye closes and when it reopens. Inspect the contact point as the hand crosses the mouth. Report unmeasured details and mismatches even when the collision checks pass.
 
 ## Start or resume
 

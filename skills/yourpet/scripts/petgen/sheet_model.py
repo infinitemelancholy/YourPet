@@ -95,6 +95,8 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None):
         parts.append(part)
         return part
 
+    with Image.open(sheet) as image:
+        atlas = np.asarray(image.convert('RGBA'))
     for i, (side, sign) in enumerate((('right', -1), ('left', 1))):
         leg = [side+bone for bone in ('UpperLeg', 'LowerLeg', 'Foot', 'Toes')]
         x = center + sign*foot_x
@@ -105,16 +107,41 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None):
 
         arm = [side+bone for bone in ('UpperArm', 'LowerArm', 'Hand')]
         box = limbs[i]
-        start, end = section(box, .12)[0], section(box, .83)[0]
-        arm_h = (reach+17)/.83
+        # Find the wrist from the narrow section between cuff and finger fan.
+        # Keep the actual cuff paint and use the lower hand for its colour.
+        x0, y0, x1, y1 = box
+        tile = atlas[y0:y1, x0:x1]
+        pixels = tile[int(.79*len(tile)):int(.94*len(tile))]
+        # Ink between the fingertips can cover most of a small painted hand.
+        # Sample the lit part of the palm before applying joint shading.
+        skin = np.percentile(pixels[pixels[:, :, 3] >= 128, :3], 67, axis=0)
+        opaque = mask[y0:y1, x0:x1]
+        rows = np.arange(int(.70*len(tile)), int(.85*len(tile)))
+        painted = (np.linalg.norm(tile[rows, :, :3]-skin, axis=2)<60) & opaque[rows]
+        widths = opaque[rows].sum(axis=1)
+        quality = widths/len(tile) + .46*abs(rows/len(tile)-.78) + .12*(1.-painted.sum(axis=1)/widths)
+        end_row = int(rows[quality.argmin()])
+        at = (end_row+.5)/len(tile)
+        start, end = section(box, .12)[0], section(box, at)[0]
+        arm_h = (reach+17)/at
         sx = np.clip(arm_h/span(box), .45, .93)
         arm_w = sx*(box[2]-box[0])
         x = center + sign*(half-8)
         wrist = x + (end-start)*sx
         joints.update(zip(arm, ([x,shoulder,socket_depth], [(x+wrist)/2,shoulder+reach*.49,socket_depth],
                                 [wrist,shoulder+reach,socket_depth])))
-        solid(side+'Arm', box, arm, x-start*sx, shoulder-17, arm_w, arm_h, socket_depth, half*.72,
-              profile=[[0,0,1],[.70,0,.86],[.82,.003,.55],[1,.004,.4]])
+        cutoff = end_row+1
+        solid(side+'Arm', [x0,y0,x1,y0+cutoff], arm[:2], x-start*sx, shoulder-17, arm_w,
+              arm_h*cutoff/len(tile), socket_depth, half*.72,
+              profile=[[0,0,1],[.79,0,.86],[1,0,.58]])
+        length = np.clip(arm_h*(1.-at), .204*reach, .31*reach)
+        width = np.clip(sx*np.percentile(opaque[cutoff:].sum(axis=1), 75), .57*length, .79*length)
+        base = np.array(joints[arm[2]])
+        axis = base-joints[arm[1]]
+        tip = base+axis*length/np.linalg.norm(axis)
+        parts.append(dict(id=side+'Palm', bones=arm[1:], surface='hand', png=str(sheet),
+                          handForm=dict(wrist=arm[2], tip=tip.tolist(), palmWidth=width,
+                                        thumbSide=-sign, skin=skin.tolist(), articulated=True)))
 
     sx = 2*half/bust
     solid('outfit', front, ['hips','spine','chest','upperChest'], center-bust_x*sx, top,

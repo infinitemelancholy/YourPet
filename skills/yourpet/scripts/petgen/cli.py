@@ -71,7 +71,7 @@ def parser():
     reference.add_argument('--broad-feet', action='store_true', help='Fit projected toe-out on broad feet')
     reference.add_argument('--score-threshold', type=float, default=.45)
     actor = reference.add_mutually_exclusive_group()
-    actor.add_argument('--actor-track-id', help='Track ID of the selected dancer')
+    actor.add_argument('--actor-track-id', help='Track ID of the selected performer')
     actor.add_argument('--selection', type=Path, help='JSON object mapping source frame IDs to detection indices or null')
     fit_motion = commands.add_parser('vrm-fit-motion', help='Bake a standard VRMA candidate for one model offline')
     fit_motion.add_argument('--library', type=Path, required=True)

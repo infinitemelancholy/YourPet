@@ -129,7 +129,7 @@ def run(image, video, *, workspace=None, sheet=None, body=None, face=None, expre
                          if person.get('inferenceKind') == 'detected-person')
         context.update(observations=str(result), tracks=dict(tracks), frames=report['frameCount'])
         if not tracks:
-            raise ValueError('No tracked dancer in this video. Inspect the input and detection report')
+            raise ValueError('No tracked person in this video. Inspect the input and detection report')
         settings = root/'chat.json'
         saved = json.loads(settings.read_bytes()) if settings.is_file() else {}
         face_source = 'explicit' if face is not None else None
@@ -192,7 +192,7 @@ def run(image, video, *, workspace=None, sheet=None, body=None, face=None, expre
             return dict(status='needs_subject_review', **context)
         mapping = json.loads(selection.read_bytes()) if selection else None
         if selection and not isinstance(mapping, dict):
-            raise ValueError('Select the dancer using a source-frame to observation-index object')
+            raise ValueError('Select a performer using a source-frame to observation-index object')
         receipt = render(root, result, context, actor, auto[1] if auto else mapping)
         prefs['face'] = receipt['face']
         prefs['proportions'] = receipt['proportions']
@@ -208,6 +208,7 @@ def render(root, observations, context, actor, mapping):
     from .vrm_reference_motion import build_motion
     from .vrm_fit_motion import fit_motion
     from .vrm_export import export_video
+    from .source_gestures import details
 
     library = root/'library'
     with TemporaryDirectory(dir=native(root, force=True)) as tmp:
@@ -233,12 +234,30 @@ def render(root, observations, context, actor, mapping):
                 raise ValueError('Could not place the expression sheet. Measure --face on the front cutout')
         image_model.build(recipe, model)
         wrists = chat_review.WristReview()
-        motion = build_motion(observations, model, raw, actor_track_id=actor, selection=mapping,
-                              broad_feet=True, weight_shift=True, on_pose=wrists.observe)
-        models, actions = [('default', model)], [('dance','Dance',raw)]
+        face_plane = None
+        if not compact and context['face']:
+            import numpy as np
+            skull = next(p for p in parts['parts'] if p['id'] == 'head')
+            x, y, w, h = skull['placement']
+            left, top, right, bottom = skull['crop']
+            scale = np.array([w/(right-left), h/(bottom-top)])
+            lx, ly, rx, ry, _, mouth = context['face'][:6]
+            center = np.array([(lx+rx)/2, (ly+ry)/2])
+            offset = np.array([x, y])+center*scale-parts['joints']['head'][:2]
+            units = 1.3/parts['heightPixels']
+            face_plane = (np.r_[offset, 0.]*units, (rx-lx)*scale[0]*units, (mouth-center[1])*scale[1]*units)
+        with details(context['video']) as measure:
+            motion = build_motion(observations, model, raw, actor_track_id=actor, selection=mapping,
+                                  broad_feet=True, weight_shift=True, on_pose=wrists.observe, measure=measure,
+                                  face_plane=face_plane)
+        models, actions = [('default', model)], [('dance','Motion',raw)]
         stage = vrm_library.build(work/'source', models, actions)
-        fit = fit_motion(work/'source', stage['revision'], 'default', 'dance', fitted, front_contact=True)
-        release = vrm_library.build(library, models, actions, fits=[('default','dance',fitted)],
+        if any(k.endswith(('Arm', 'Hand')) for k in motion['animationChannels']):
+            fit = fit_motion(work/'source', stage['revision'], 'default', 'dance', fitted, front_contact=True)
+        else:
+            fitted = None
+            fit = dict(fitSha256=motion['sha256'])
+        release = vrm_library.build(library, models, actions, fits=[('default','dance',fitted)] if fitted else [],
                                     faces={'default': context['face']} if context['face'] else None,
                                     expressions={'default': context['expressions']} if context['expressions'] else None)
         revision = release['revision']

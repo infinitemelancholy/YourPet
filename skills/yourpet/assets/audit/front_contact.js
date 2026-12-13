@@ -14,7 +14,7 @@ clearance => {
     const b = h.getRawBoneNode(k)
     if (b) groups.set(b, k === 'head' ? 1 : k === 'leftHand' ? 2 : k === 'rightHand' ? 3 : 0)
   }
-  // Include finger bones on imported humanoids. Generated mitts only use the wrist.
+  // Include the moving fingers as well as rigid palms.
   for (const [b, type] of [...groups]) {
     if (type >= 2) b.traverse(child => groups.set(child, type))
   }
@@ -367,6 +367,13 @@ clearance => {
     arms.forEach(alignHand)
     if (checkCrossing) {
       const offsets = arms.map(crossing)
+      if (h.getRawBoneNode('leftMiddleProximal') || h.getRawBoneNode('rightMiddleProximal')) {
+        // Finger flexion can move a fingertip behind the cheek after the
+        // two-link adjustment. Recheck the skinned hand in its fitted pose.
+        vrm.humanoid.update()
+        player.scene.updateMatrixWorld(true)
+        measure().forEach((gap, s) => { offsets[s] = Math.max(offsets[s], gap) })
+      }
       arms.forEach((chain,side)=>chain.forEach((b,j)=>b.quaternion.copy(saved[side][j])))
       return offsets
     }

@@ -15,6 +15,22 @@ The normal command fits contact and selects a continuous arm trajectory. To reus
 
 Each `--fit` accepts one outfit, action and candidate file. The build checks both input hashes in the candidate against the current model and source clip. Other outfits use the shared source clip unless they have their own fit. The live player snapshot exposes `sourceMotionSha256` for that source and `motionSha256` for the file it actually loaded. Use the version from `vrm-build` with the normal activation and rollback commands.
 
+## Hand and face measurements
+
+Run `python scripts/setup_models.py --core --dwpose --gestures` before `from-chat`. The generator matches face and hand crops to the selected person's eyes and wrists. It checks the original frame identifiers even when the body observations come from the local cache. It smooths each shot separately and writes bone rotations and expression curves to the action file.
+
+`motion.gestureCoverage` counts original video frames before interpolation to 60 fps. Left and right refer to the performer. A single frame can contribute to several columns.
+
+| Field | Meaning |
+| --- | --- |
+| `modelsAvailable` | The hand and face models were available for this analysis. Check the individual counts for detections. |
+| `face` | A matched face supplied eyelid, mouth, brow and gaze measurements. |
+| `eyeLine` | Both eyes supported a head tilt estimate. |
+| `left3D`, `right3D` | Hand landmarks supplied a palm normal and finger curl estimates. |
+| `left2D`, `right2D` | The projected knuckles supplied a fallback orientation for that hand. This cannot measure finger curl. |
+
+Inspect the frames before, during and after a turn. The projected sides can be ambiguous when fingers overlap. The humanoid solver uses the character's arm lengths and face proportions when aiming near the mouth and forehead. Compare the fingertips as well as the wrist height. For a face-only clip, check that the unobserved arms stay relaxed.
+
 ## Cropped dance shots
 
 When the source omits an ankle for a whole shot, a visible thigh can still aim the untracked shin inward. For a generated rig with measured shoe bounds, the chat workflow separates the projected shoe boxes by rotating the legs while keeping foot orientation. The same check applies to one- and two-frame fragments. Without the reference points needed for balance, the solver adds no root travel or inferred crossing. Inspect the original video to distinguish an unobserved step from a measured one.
