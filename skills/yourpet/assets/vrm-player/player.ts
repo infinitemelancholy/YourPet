@@ -33,6 +33,7 @@ interface ActiveModel {
   vrm: VRM
   mixer: AnimationMixer
   bounds: Box3
+  motionExtent?: number[]
   relaxedArms: RestArm[]
   expression?: Awaited<ReturnType<typeof bindFace>>
 }
@@ -203,7 +204,8 @@ export class PetPlayer {
       const socket = gltf.userData.petgenEyelids
       const eyelids = socket === undefined ? undefined : await gltf.parser.getDependency('texture', socket)
       const expression = outfit.face ? await bindFace(vrm, outfit.face, paint?.bytes, eyelids) : undefined
-      const model = { vrm, mixer: new AnimationMixer(vrm.scene), bounds, relaxedArms, expression }
+      const model = { vrm, mixer: new AnimationMixer(vrm.scene), bounds, relaxedArms, expression,
+        motionExtent: outfit.motionExtent }
       applyIdle(model, 0)
       vrm.update(0)
       if (gltf.userData.petgenSleeveFit?.torsoContour) {
@@ -350,7 +352,12 @@ export class PetPlayer {
     // outstretched hands. Use one framing for idle and dance to avoid zoom jumps.
     const projectedWidth = Math.max(front * size.x + side * size.z, .955 * size.y)
     const aspect = width / height
-    const halfHeight = Math.max(size.y / 2, projectedWidth / aspect / 2) * FRAME_MARGIN
+    const restHeight = Math.max(size.y, projectedWidth / aspect) * FRAME_MARGIN
+    // The offline fit measures the complete action in units of rest height.
+    // Leave room for the sampling grid without changing zoom during a clip.
+    const [sweep, rise] = model.motionExtent ?? [0, 0]
+    const motionHeight = size.y * Math.max(rise, sweep / aspect) * 1.035
+    const halfHeight = Math.max(restHeight, motionHeight) / 2
     const distance = Math.max(size.x, size.y, size.z) * 5
     this.camera.position.set(center.x + distance * Math.sin(this.yaw), center.y, center.z + distance * Math.cos(this.yaw))
     this.camera.up.copy(UP)

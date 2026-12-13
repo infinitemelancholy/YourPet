@@ -7,7 +7,7 @@ export interface AssetRef {
 
 export interface PetManifest {
   revision: string
-  outfits: Map<string, { label: string; model: AssetRef; face?: number[]; expressions?: AssetRef }>
+  outfits: Map<string, { label: string; model: AssetRef; face?: number[]; expressions?: AssetRef; motionExtent?: number[] }>
   actions: Map<string, { label: string; motion: AssetRef; fits: Map<string, AssetRef> }>
 }
 
@@ -40,14 +40,18 @@ export function parseManifest(value: unknown, manifestUrl: string): PetManifest 
   }
 
   const modelEntries = Object.entries(object(outfits)).map(([id, value]) => {
-    const { label, model, face, expressions } = object(value)
+    const { label, model, face, expressions, motionExtent } = object(value)
+    if (motionExtent !== undefined && (!Array.isArray(motionExtent) || motionExtent.length !== 2 ||
+          motionExtent.some(v => !Number.isFinite(v) || v <= 0))) {
+      throw new Error('Expected the horizontal and vertical extent of the fitted actions')
+    }
     if (face !== undefined && (!Array.isArray(face) || face.length !== 9 ||
           face.some(v => !Number.isFinite(v) || v <= 0) || face[2] <= face[0])) {
       throw new Error('Expected the eye and mouth centres and radii in front texture pixels')
     }
     const paint = expressions === undefined ? undefined : asset(expressions, manifestUrl)
     return [id, { label: typeof label === 'string' ? label : id, model: asset(model, manifestUrl),
-      face, expressions: paint }] as const
+      face, expressions: paint, motionExtent }] as const
   })
   if (modelEntries.length === 0) throw new Error('The pet manifest has no outfits')
 

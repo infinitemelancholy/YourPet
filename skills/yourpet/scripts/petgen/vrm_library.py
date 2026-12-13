@@ -1,6 +1,7 @@
 """Build and activate local VRM outfits and a shared VRM Animation catalogue."""
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import shutil
@@ -151,6 +152,14 @@ def build(library, models, actions, dist=None, fits=(), faces=None, expressions=
                     basis.get('modelSha256') != manifest['outfits'][outfit]['model']['sha256']):
                 raise ValueError(f'Motion fit was built for a different model or source clip: {outfit}/{action_id}')
             bound[outfit] = ref
+            if 'petgenMotionExtent' in doc['extras']:
+                sweep = doc['extras']['petgenMotionExtent']
+                if (not isinstance(sweep, list) or len(sweep) != 2 or
+                        not all(type(x) in (float, int) and math.isfinite(x) and x > 0 for x in sweep)):
+                    raise ValueError(f'Invalid fitted motion extent for {outfit}/{action_id}')
+                entry = manifest['outfits'][outfit]
+                previous = entry.get('motionExtent', [0., 0.])
+                entry['motionExtent'] = list(map(max, previous, sweep))
         revision = revision_for(manifest)
         manifest['revision'] = revision
         (stage / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf8')

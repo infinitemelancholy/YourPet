@@ -877,6 +877,8 @@ def _write_motion(source, doc, output, times, values, bindings, stats, model_sha
             animation['samplers'].append(dict(input=input_id, output=output_id, interpolation='LINEAR'))
     doc['buffers'][0]['byteLength'] = len(binary)
     doc.setdefault('extras', {})['petgenMotionFit'] = {'sourceSha256': source_sha, 'modelSha256': model_sha}
+    if 'motionExtent' in stats:
+        doc['extras']['petgenMotionExtent'] = stats['motionExtent']
     header = json.dumps(doc, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode()
     header += b' '*(-len(header)%4)
     output.write_bytes(struct.pack('<4sII', b'glTF', 2, 28+len(header)+len(binary))+
@@ -949,6 +951,7 @@ def _front_fit(worker, outfit, action, bindings, motion, clearance):
         clock = page.evaluate('() => reviewPlayer.snapshot()')
         changes = page.evaluate('() => motionFit.stats.changes')
         stats = dict(changes=changes, surfaceSamples=info['samples'], heightMeters=info['height'],
+                     motionExtent=page.evaluate('() => motionExtent()'),
                      sleeveContactSamples=[sum(row[s] > 0 for row in crossings) for s in (0, 1)],
                      sourceContactSamples=[sum(row[s] > 0 for row in measured) for s in (0, 1)],
                      maxRequestedClearanceMeters=list(map(max, zip(*measured))))

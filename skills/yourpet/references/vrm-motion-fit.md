@@ -108,3 +108,9 @@ python scripts/pet.py vrm-fit-motion --library pets --revision vrm-REVISION --ou
 ```
 
 The report gives the number of sampled contact poses and the requested clearance on each side. Reach limits may leave some intersections. Check the exported frames and the live player for actual visibility, arm continuity and preservation of intended gestures. A raised hand beyond a head or a deliberately folded wrist can need a different pose. Use the volume method for contact from multiple directions.
+
+### Framing wide movements
+
+The front-contact pass samples the skinned model at each fitted pose, including loose hair, footwear and flared sleeves. The report records `stats.motionExtent` as the horizontal diameter and vertical span around the resting centre, both in units of resting height. The horizontal measurement allows for rotation around the vertical axis.
+
+When you build a library, each outfit takes the largest span along each axis across its fitted actions. The player uses that space in both idle and playback, so starting a clip does not change the zoom. A narrow desktop window can show a smaller figure than a widescreen export. Check `checks.dance.edgeFrames` on new actions. A nonzero count means some rendered pixels reached the edge of the review window.

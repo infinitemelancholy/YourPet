@@ -20,19 +20,28 @@ clearance => {
   }
   const surfaces = [[],[],[],[]]
   const seen = surfaces.map(()=>new Set())
+  const silhouette = new Map()
+  const center = player.active.bounds.getCenter(point.clone())
+  let halfWidthSq = 0, halfHeight = 0
   for (const {mesh} of reviewMeshes) {
     if (!mesh.isSkinnedMesh) continue
     const indices = mesh.geometry.attributes.skinIndex, weights = mesh.geometry.attributes.skinWeight
     const role = mesh.skeleton.bones.map(b=>groups.get(b))
     const vertices = mesh.geometry.index?.array || Array.from({length:indices.count}, (_,i)=>i)
     for (const i of vertices) {
-      let strength = 0, key
+      let strength = 0, owner
       for (let j=0;j<4;j++) {
         const weight = weights.getComponent(i,j)
-        if (weight > strength) { strength = weight; key=role[indices.getComponent(i,j)] }
+        if (weight > strength) { strength = weight; owner=indices.getComponent(i,j) }
       }
-      if (key === undefined) continue
       const p = mesh.getVertexPosition(i,point).applyMatrix4(mesh.matrixWorld)
+      // Keep one vertex per rest cell and dominant bone, including loose
+      // hair, shoes and sleeves that do not participate in the hand solve.
+      const cell = [p.x,p.y,p.z].map(x=>Math.round(x*80/height)).join(',')
+      const sample = cell+':'+owner
+      if (!silhouette.has(sample)) silhouette.set(sample,[mesh,i])
+      const key = role[owner]
+      if (key === undefined) continue
       const k = (key < 2 ? 130 : 255)/height
       const id = [p.x,p.y,p.z].map(n=>Math.round(n*k)).join(',')
       if (!seen[key].has(id)) {
@@ -346,6 +355,7 @@ clearance => {
     return clearance
   }
   const changes = motionFit.stats.changes
+  window.motionExtent = () => [Math.sqrt(halfWidthSq),halfHeight].map(d=>Math.ceil(2000*d/height)/1000)
   window.frontBatch = ({times,distances,checkCrossing}) => times.map((time,i)=>{
     if (time>motionFit.last) player.step(time-motionFit.last)
     motionFit.last=time
@@ -376,6 +386,15 @@ clearance => {
       }
       arms.forEach((chain,side)=>chain.forEach((b,j)=>b.quaternion.copy(saved[side][j])))
       return offsets
+    }
+    // Record the sweep of the final skinned pose, relative to the same
+    // stationary centre used for idle. A yaw cannot exceed the XZ radius.
+    vrm.humanoid.update()
+    player.scene.updateMatrixWorld(true)
+    for (const [mesh,j] of silhouette.values()) {
+      const p = mesh.getVertexPosition(j,point).applyMatrix4(mesh.matrixWorld).sub(center)
+      halfWidthSq = Math.max(halfWidthSq,p.x*p.x+p.z*p.z)
+      halfHeight = Math.max(halfHeight,Math.abs(p.y))
     }
     const initial = arms.flatMap((chain,side) => chain.map((bone,j) => [bone,saved[side][j]]))
     const before = new Map(initial)

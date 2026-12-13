@@ -66,6 +66,31 @@ class VrmActivationTests(unittest.TestCase):
                 build()
             self.assertEqual([item.name for item in (library/'releases').iterdir()], [revision])
 
+    def test_motion_extents_are_combined_per_outfit_across_fitted_clips(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            dist = root/'dist'
+            dist.mkdir()
+            for name in ('index.html', 'host.js'):
+                (dist/name).write_text('viewer')
+            model, source = root/'actor.vrm', root/'source.vrma'
+            model.write_bytes(glb('VRMC_vrm', {}))
+            animation = {'animations': [{'channels': []}]}
+            source.write_bytes(glb('VRMC_vrm_animation', animation))
+            basis = {'sourceSha256': vrm_library.sha256(source), 'modelSha256': vrm_library.sha256(model)}
+            actions, fits = [], []
+            for name, extent in [('spin', [1.48, 1.04]), ('jump', [1.12, 1.35])]:
+                path = root/(name+'.vrma')
+                meta = dict(petgenMotionFit=basis, petgenMotionExtent=extent)
+                path.write_bytes(glb('VRMC_vrm_animation', dict(animation, extras=meta)))
+                actions.append((name, name, source))
+                fits.append(('wide', name, path))
+            library = root/'library'
+            release = vrm_library.build(library, [('wide', model), ('other', model)], actions, dist, fits)
+            _, manifest = vrm_library.verify(library, release['revision'])
+            self.assertEqual(manifest['outfits']['wide']['motionExtent'], [1.48, 1.35])
+            self.assertNotIn('motionExtent', manifest['outfits']['other'])
+
     def test_painted_expressions_are_part_of_the_verified_outfit(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
