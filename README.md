@@ -72,7 +72,9 @@ For a humanoid, YourPet estimates which side of each hand faces the camera, bend
 
 1. Fit a resting skeleton to the character's proportions. A portrait uses the default chibi proportions for the missing body. The generator adjusts the shoulder and wrist attachments to the illustrated sleeves.
 2. Separate visible features in the artwork. The generator traces each eye and the thin fold above the lashes, locates the mouth and cheeks, and looks for seams, cuffs, shoe boundaries and separate locks of hair.
-3. Build and skin the meshes. Adjacent surfaces share the original paint and match at their edges. Each eye gets its own morph target. The player moves the lids and fades the open-eye crease as the eye closes.
+3. Build and skin the meshes. The generator fits sections through the torso, sleeves and legs. It wraps the front and back panels around the garment and leaves the hem open. Long hair follows the head near the roots and the torso below the shoulders. Each eye has its own morph target.
+
+For a humanoid, Codex can derive a second [sheet of side views](skills/yourpet/references/chat-profiles.md) from the same character image. These views supply head depth, sleeve and shoe profiles and the fabric along the sides. You still attach just the character and the motion clip. Compare the result with the original during a slow turn. Hidden details are estimates, and the two limbs share one side illustration.
 
 The render receipt lists the fitted joints under `skeleton` and the resulting mesh names under `surfaces`. Review the blink at normal speed and paused halfway. Check that bangs, glasses and eyebrows stay in place. `motion.gestureCoverage.softEyes` counts frames with low detail around the eyes. YourPet reduces the blink strength on those frames to limit false closures.
 
@@ -92,7 +94,7 @@ $result.status
 
 | Status | Next step |
 | --- | --- |
-| `needs_artwork` | Create and inspect the transparent [humanoid sheet](skills/yourpet/references/chat-sheet.md) or [compact sheet](skills/yourpet/references/chat-compact.md). Run the same command with `--sheet parts.png`. |
+| `needs_artwork` | Create and inspect the transparent [humanoid sheet](skills/yourpet/references/chat-sheet.md) or [compact sheet](skills/yourpet/references/chat-compact.md). Run the same command with `--sheet parts.png`. For a humanoid, use `profilePrompt` to draw the matching side views and pass `--profiles sides.png` with the sheet. |
 | `needs_subject_review` | Check the reported tracks. Pass `--actor-track-id` for one stable subject or `--selection` with a reviewed frame-to-person mapping. |
 | `rendered` | Open `output.path` for the silent transparent WebM. Inspect `checks` and play the complete action before activating the revision. |
 

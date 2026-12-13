@@ -76,7 +76,10 @@ def locate(recipe, compact):
     my = int(rows[response.argmax()])
     stroke = ridge[my-round(.06*span):my+round(.03*span)+1].max(axis=0)
     cols = np.flatnonzero(stroke > 18)
-    if len(cols) < span*.10 or cols[0] >= r or cols[-1] <= r:
+    # A fine closed smile often has a bright gap between its two corners.
+    # Measure its span separately from the number of inked columns.
+    if (len(cols) < span*.075 or np.ptp(cols) < span*.10 or
+            cols[0] >= r or cols[-1] <= r):
         return None
     lo, hi = np.percentile(cols, (3, 97))
     mx = cx+round((lo+hi)/2)-r

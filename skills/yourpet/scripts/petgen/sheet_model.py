@@ -8,7 +8,7 @@ from scipy.ndimage import find_objects, label
 from .project import write_json
 
 
-def cutouts(sheet, top_count=4):
+def cutouts(sheet, top_count=4, bottom_count=4):
     with Image.open(sheet) as image:
         if 'A' not in image.getbands():
             raise ValueError('The cutout sheet needs transparent space around the pieces')
@@ -22,8 +22,8 @@ def cutouts(sheet, top_count=4):
             continue
         y, x = box
         pieces.append([x.start, y.start, x.stop, y.stop])
-    if len(pieces) != top_count+4:
-        raise ValueError(f'Expected {top_count+4} separated cutouts, found {len(pieces)}. Review the transparent sheet')
+    if len(pieces) != top_count+bottom_count:
+        raise ValueError(f'Expected {top_count+bottom_count} separated cutouts, found {len(pieces)}. Review the transparent sheet')
     pieces.sort(key=lambda b: b[1] + b[3])
     if max(b[3] for b in pieces[:top_count]) > min(b[1] for b in pieces[top_count:]):
         raise ValueError('The body row overlaps the limb row')
@@ -59,13 +59,18 @@ def humanoid_skeleton(chin, half=90., socket_depth=0.):
     return joints
 
 
-def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None):
+def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None, profiles=None):
     """Use normalized top-to-sole landmarks, independent of the sheet's cell sizes."""
     if not (.21 <= chin <= .47 and chin + .16 <= hem <= .99 and .15 <= hair <= 1.):
         raise ValueError('Check the normalized chin, garment hem and hair-tip landmarks')
     sheet = Path(sheet).resolve()
     mask, boxes = layout or cutouts(sheet)
     head, locks, front, rear, *limbs = boxes
+    profiles_by_part = {}
+    if profiles:
+        _, (profile_head, garment, sleeve, boot) = cutouts(profiles, 2, 2)
+        profiles_by_part = dict(head=profile_head, outfit=garment, leftArm=sleeve, rightArm=sleeve,
+                                leftLeg=boot, rightLeg=boot)
     # Use the central run of the head and garment, excluding projecting ears and tails.
     def section(box, at):
         x, y, end, bottom = box
@@ -110,8 +115,11 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None):
                     placement=[x,y,w,h], centerDepth=depth/1000, thickness=thickness/1000)
         if back:
             part['rearCrop'] = back
+        if name in profiles_by_part:
+            part.update(sidePng=str(Path(profiles).resolve()), sideCrop=profiles_by_part[name])
         if profile:
             part['depthProfile'] = profile
+            part['fitSections'] = name != 'hair'
         part.update(extra)
         parts.append(part)
         return part
@@ -212,9 +220,10 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None):
     if long_hair:
         crown_x, crown = section(locks, .55*nape[0] if nape else min(.49, chin*.55/hair))
         sx = min(face*1.08/crown, face*2.30/(locks[2]-locks[0]))
-        strands = solid('hair', locks, ['head'], center-crown_x*sx, offset, (locks[2]-locks[0])*sx,
+        strands = solid('hair', locks, ['head', 'upperChest'], center-crown_x*sx, offset, (locks[2]-locks[0])*sx,
                         hair_height, -face*.23, face*.48,
                         profile=[[0,.05,.65],[.32,0,1],[.7,-.045,.63],[1,-.048,.4]])
+        strands['drapeOver'] = 'outfit'
         if nape:
             strands['nape'] = nape
         # Continue the illustrated crown across the temple seam even if
@@ -413,13 +422,17 @@ def _shade_rim(region, tile, part, height):
                   side_rgba=chart, classified_views=True)
 
 
-def volume(atlas, part, height, rest=None, relief=None):
+def volume(atlas, part, height, rest=None, relief=None, side_atlas=None):
     from scipy.ndimage import distance_transform_edt
     from .image_volume import build_layer_volume, _normals
 
     x0, y0, x1, y1 = part['crop']
     tile = atlas[y0:y1, x0:x1]
     x, y, w, h = part['placement']
+    if part['id'] == 'outfit' and part.get('fitSections'):
+        from .sheet_garment import garment
+        x0,y0,x1,y1 = part['rearCrop']
+        return garment(tile,atlas[y0:y1,x0:x1],side_atlas,part,height,rest,relief)
     # Budget triangles in model space. A skirt or a long lock can cover
     # twice the height of an arm even if both fill an identical atlas cell.
     samples = np.clip(max(w, h)*.32, 104., 156.)
@@ -485,6 +498,10 @@ def volume(atlas, part, height, rest=None, relief=None):
         half = np.maximum(.5, (right-left+1)*.5)
         depth = np.sqrt(np.maximum(0., half**2 - (px-.5*(left+right))**2))
         pos[:, 2] = np.sign(pos[:, 2])*depth*part['thickness']*height/tile.shape[1]
+    lateral = None
+    if side_atlas is not None or part.get('fitSections'):
+        from .sheet_sections import fit_section
+        lateral = fit_section(region, part, height, side_atlas)
     if part['id'] == 'outfit':
         # A tail or side decoration can project beyond the garment. Treat the
         # unpaired extension as a rear attachment, keeping the shoulders clear.
@@ -551,13 +568,16 @@ def volume(atlas, part, height, rest=None, relief=None):
             region['face_material'][attachment] = 0
     if 'crown' in part:
         _crown_uv(region, atlas, part)
-    elif part['id'].endswith(('Arm', 'Leg')) or part['id'] == 'hair':
+    elif lateral is None and (part['id'].endswith(('Arm', 'Leg')) or part['id'] == 'hair'):
         _shade_rim(region, tile, part, height)
     if part['id'] == 'head':
         # Above the crown, the rear painting can depict a different
         # ornament. Keep thin projecting details on their own paint.
         fringe = (factor < .68) & (region['uv'][:, 1] < .35)
         region['face_material'][fringe[region['triangles']].all(axis=1)] = 0
+    if lateral is not None:
+        region['face_material'][lateral.pop('lateral')] = 2
+        region.update(lateral)
     # Give rim vertices a UV inside their own opaque island. This also avoids
     # sampling through gaps between fingers or through holes in curls.
     charts = ('front', 'back', 'side') if 'crown' in part and part['id'] == 'hair' else ('front', 'back')

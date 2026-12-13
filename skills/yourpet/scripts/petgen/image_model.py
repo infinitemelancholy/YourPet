@@ -54,7 +54,7 @@ class BinaryModel:
         self.doc['textures'].append(dict(sampler=0, source=index))
         return index
 
-    def material(self, rgba, name, double_sided=False, hand=False):
+    def material(self, rgba, name, double_sided=False, hand=False, shaded=False):
         texture = dict(index=self.texture(rgba, name))
         # Preserve the painted lighting in the source; the same pigment also supplies the shade.
         toon = dict(specVersion='1.0', shadeColorFactor=[1., 1., 1.], shadeMultiplyTexture=texture,
@@ -63,6 +63,8 @@ class BinaryModel:
             toon.update(shadeColorFactor=[.70,.50,.44], shadingToonyFactor=.48,
                         outlineWidthMode='worldCoordinates', outlineWidthFactor=.0019,
                         outlineColorFactor=[.115, .039, .025], outlineLightingMixFactor=.22)
+        elif shaded:
+            toon.update(shadeColorFactor=[.76, .74, .83], shadingToonyFactor=.34)
         self.doc['materials'].append(dict(name=name, alphaMode='MASK', alphaCutoff=.15, doubleSided=double_sided,
             pbrMetallicRoughness=dict(baseColorTexture=texture, metallicFactor=0., roughnessFactor=1.),
             extensions={'VRMC_materials_mtoon': toon}))
@@ -278,6 +280,7 @@ def build(parts_file, output, rig_file=None):
             digests[path] = sha256(path)
         return digests[path]
     regions, observed = [], []
+    profile_sheets = {}
     for part in source['parts']:
         if part.get('png'):
             rgba = pixels(part['png'])
@@ -291,14 +294,22 @@ def build(parts_file, output, rig_file=None):
         back = pixels(part['backPng']) if part.get('backPng') else None
         opts = {'back_rgba': back, 'front_fraction': part.get('frontFraction', .5),
                 'depth_profile': part.get('depthProfile')}
-        if part.get('sidePng'):
+        if part.get('sideCrop'):
+            side = part['sidePng']
+            if side not in profile_sheets:
+                with Image.open(root/side) as opened:
+                    profile_sheets[side] = np.array(opened.convert('RGBA'))
+            x0, y0, x1, y1 = part['sideCrop']
+            opts['side_rgba'] = profile_sheets[side][y0:y1, x0:x1]
+        elif part.get('sidePng'):
             opts['side_rgba'] = pixels(part['sidePng'])
         if 'sideOriginX' in part:
             opts['side_origin_x'] = part['sideOriginX']
         if part.get('surface') == 'cutout':
             from .sheet_model import volume as cutout_volume
             layer = layers.get(part['id'])
-            regions.append(cutout_volume(rgba, part, figure_height, rest, layer[2] if layer else None))
+            regions.append(cutout_volume(rgba, part, figure_height, rest, layer[2] if layer else None,
+                                         opts.get('side_rgba') if 'sideCrop' in part else None))
             observed.append(None)
             continue
         if part.get('surface') == 'sweep':
@@ -370,6 +381,9 @@ def build(parts_file, output, rig_file=None):
     fit_front(regions, observed, height)
     by_name = dict(zip(part_names,regions,strict=True))
     for part, region in zip(source['parts'], regions, strict=True):
+        if 'drapeOver' in part:
+            from .sheet_sections import drape_hair
+            drape_hair(region, by_name[part['drapeOver']], rest, figure_height)
         if 'cuff' in part:
             cuff = part['cuff']
             seat_cuff(region, rest[cuff['wrist']], rest[cuff['elbow']], cuff['palmWidth'])
@@ -444,7 +458,8 @@ def build(parts_file, output, rig_file=None):
                 index = mesh.accessor(indices, 'SCALAR', 5125, '<u4', 34963)
                 if face not in materials:
                     materials[face] = mesh.material(region[face+'_rgba'], part['id']+' '+face,
-                                                    region.get('double_sided', False),hand='digits' in region)
+                                                    region.get('double_sided', False), hand='digits' in region,
+                                                    shaded=part['id'] in layers)
                 uv = region.get(face+'_uv',region['uv'])
                 attrs = dict(a,TEXCOORD_0=mesh.accessor(uv[vi],'VEC2',5126,'<f4',34962))
                 draw = dict(attributes=attrs, indices=index, material=materials[face])

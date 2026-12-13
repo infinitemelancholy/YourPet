@@ -85,17 +85,19 @@ def _previous_artwork(projects, image_id, body):
         if source['role'] != 'character' or source['sha256'] != image_id:
             continue
         paint = refs[saved['paint']] if saved['paint'] else None
-        if paint and paint['references'] != [sheet['id']]:
+        profiles = refs[saved['profiles']] if saved.get('profiles') else None
+        if any(r and r['references'] != [sheet['id']] for r in (paint, profiles)):
             continue
         identity = dict(sheet=sheet['sha256'], paint=paint and paint['sha256'], body=saved['body'],
-                        face=saved['face'], proportions=saved['proportions'])
+                        profiles=profiles and profiles['sha256'], face=saved['face'], proportions=saved['proportions'])
         if design and design[0] != identity:
             return None
-        design = identity, folder, folder/sheet['path'], paint and folder/paint['path']
+        design = (identity, folder, folder/sheet['path'], paint and folder/paint['path'],
+                  profiles and folder/profiles['path'])
     return design
 
 
-def run(image, video, *, workspace=None, sheet=None, body=None, face=None, expressions=None,
+def run(image, video, *, workspace=None, sheet=None, profiles=None, body=None, face=None, expressions=None,
         proportions=None, actor=None, selection=None):
     from .motion_reference import analyze_project_motion
 
@@ -137,7 +139,8 @@ def run(image, video, *, workspace=None, sheet=None, body=None, face=None, expre
         if workspace is None and not saved and not sheet:
             previous = _previous_artwork(root.parent, image_id, body)
             if previous:
-                artwork, folder, sheet, paint = previous
+                artwork, folder, sheet, paint, sides = previous
+                profiles = profiles or sides
                 body = artwork['body']
                 if face is None and artwork['face']:
                     face, face_source = artwork['face'], 'reused'
@@ -147,6 +150,8 @@ def run(image, video, *, workspace=None, sheet=None, body=None, face=None, expre
                 context['artworkFrom'] = str(folder)
         body = body or saved.get('body', 'humanoid')
         context['body'] = body
+        if profiles and body != 'humanoid':
+            raise ValueError('The four side views need a humanoid sheet')
         if saved.get('analysis') == project.sha256(result) and actor is None and selection is None:
             actor = saved.get('actor')
             if saved.get('selection'):
@@ -170,8 +175,16 @@ def run(image, video, *, workspace=None, sheet=None, body=None, face=None, expre
                 from .sheet_model import humanoid_skeleton
                 chin = proportions[0] if proportions else initial_chin(context['image'])
                 context['skeleton'] = dict(height=1000, chin=chin, joints=humanoid_skeleton(chin))
+                context['profilePrompt'] = (instruction.parent/'chat-profiles.md').read_text('utf8')
             return dict(status='needs_artwork', prompt=instruction.read_text('utf8'), **context)
         context['sheet'] = str(root/texture['path'])
+        if profiles:
+            sides = project.import_reference(root, profiles, role='surface', origin='generated',
+                                             references=(texture['id'],), receipt='chat-profiles-v1')
+        else:
+            sides = next((entry for entry in doc['references'] if entry['id'] == saved.get('profiles')
+                          and entry.get('references') == [texture['id']] and body == 'humanoid'), None)
+        context['profiles'] = str(root/sides['path']) if sides else None
         if face is None and saved.get('sheet') == texture['id'] and body == saved.get('body') and saved.get('face'):
             face, face_source = saved['face'], 'saved'
         context.update(face=face, faceSource=face_source)
@@ -191,7 +204,7 @@ def run(image, video, *, workspace=None, sheet=None, body=None, face=None, expre
             proportion_source = saved.get('proportionsFallback') or 'saved'
         context.update(proportions=proportions, proportionsSource=proportion_source)
         prefs = dict(sheet=texture['id'], proportions=proportions, body=body, face=face,
-                     paint=paint['id'] if paint else None)
+                     paint=paint['id'] if paint else None, profiles=sides['id'] if sides else None)
         if not actor and not selection and not auto and len(tracks) > 1:
             project.write_json(settings, prefs)
             return dict(status='needs_subject_review', **context)
@@ -230,7 +243,7 @@ def render(root, observations, context, actor, mapping):
         if compact:
             parts = sheet_model.register_compact(context['sheet'], recipe, *proportions, layout=layout)
         else:
-            parts = sheet_model.register(context['sheet'], recipe, layout=layout,
+            parts = sheet_model.register(context['sheet'], recipe, layout=layout, profiles=context['profiles'],
                                          **dict(zip(('chin','hem','hair'), proportions)))
         if context['face'] is None:
             face = face_landmarks.locate(parts, compact)

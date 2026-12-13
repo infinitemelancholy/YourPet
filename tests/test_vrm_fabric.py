@@ -9,6 +9,57 @@ from petgen.image_fabric import build_fabric, sleeve_clearance
 from petgen.sheet_model import register, volume
 
 
+def test_different_size_profile_sheet_preserves_rig_and_registers_both_legs(tmp_path):
+    import json
+    from PIL import Image
+
+    sheet = np.zeros((200, 400, 4), np.uint8)
+    for x in (50, 150, 250, 350):
+        sheet[5:95, x-20:x+20] = (215, 145, 75, 255)
+        sheet[110:190, x-7:x+7] = (80, 70, 100, 255)
+    side = np.zeros((300, 180, 4), np.uint8)
+    for x in (45, 135):
+        side[5:140, x-25:x+25] = (70, 80, 90, 255)
+        side[155:290, x-10:x+10] = (40, 50, 60, 255)
+    image, profiles, output = tmp_path/'sheet.png', tmp_path/'side.png', tmp_path/'model.json'
+    Image.fromarray(sheet).save(image)
+    Image.fromarray(side).save(profiles)
+    register(image, output)
+    rest = json.loads(output.read_bytes())['joints']
+    register(image, output, profiles=profiles)
+    recipe = json.loads(output.read_bytes())
+    assert recipe['joints'] == rest
+    parts = {p['id']: p for p in recipe['parts']}
+    for name in ('leftLeg', 'rightLeg'):
+        assert parts[name]['sideCrop'] == [125, 155, 145, 290]
+        assert Path(parts[name]['sidePng']) == profiles
+    assert 'sidePng' not in parts['hair']
+
+
+def test_swept_dress_keeps_the_hem_open_and_joins_the_side_paint():
+    atlas = np.zeros((160, 200, 4), np.uint8)
+    for y in range(160):
+        radius = 24 + y//7
+        atlas[y, 50-radius:50+radius] = (210, 30, 50, 255)
+        atlas[y, 150-radius:150+radius] = (40, 20, 195, 255)
+    side = np.full((185, 90, 4), (25, 175, 30, 255), np.uint8)
+    part = dict(id='outfit', crop=[0, 0, 100, 160], rearCrop=[100, 0, 200, 160],
+                placement=[400, 300, 200, 450], centerDepth=0., thickness=.18,
+                depthProfile=[[0, 0, 1], [1, 0, 1.4]], fitSections=True)
+    mesh = volume(atlas, part, 1000, side_atlas=side)
+    x, y, z = mesh['positions'].T
+    hem = y > 745
+    assert np.ptp(x[hem]) > np.ptp(x[y < 310])
+    assert np.hypot(x-500, z)[hem].min() > .9 * np.ptp(z[hem]) / 2
+    assert not (y[mesh['triangles']] == y.max()).all(axis=1).any()
+    assert mesh['double_sided'] and np.isfinite(mesh['normals']).all()
+    front, back = mesh['front_rgba'], mesh['back_rgba']
+    np.testing.assert_array_equal(front[:, [0, -1]], back[:, [-1, 0]])
+    np.testing.assert_array_equal(front[90, 0], side[90, 45])
+    np.testing.assert_array_equal(front[90, front.shape[1]//2], atlas[80, 50])
+    np.testing.assert_array_equal(back[90, back.shape[1]//2], atlas[80, 150])
+
+
 def test_front_panel_uses_each_sleeves_flare_and_excludes_the_hand():
     rest = {'chest': np.array([10., 0., 0.])}
     parts = [{'bones': ['chest']}]

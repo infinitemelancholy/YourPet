@@ -120,6 +120,8 @@ def surface_groups(region, spec, name, landmarks, scale):
     uv = region['uv']*size
     x,y = np.clip(uv[faces].mean(axis=1).astype(int),0,size-1).T
     feature = owner[y,x]
+    if name == 'outfit':
+        feature[region['face_material']==2] = names.index('outfit.extension')
     if name in ('head','body'):
         feature[region['face_material']!=0] = 0
     for k in np.unique(feature):
