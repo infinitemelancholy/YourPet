@@ -160,7 +160,7 @@ test('WebGL front contact respects registered surface depth without replacing th
   skip: !browser && 'Chrome or Edge is required', timeout: 60000,
 }, async t => {
   const profile = mkdtempSync(path.join(os.tmpdir(), 'pet-contact-depth-'));
-  const source = path.resolve(__dirname, '../skills/codex-anime-pet/assets/runtime/model-renderer.js');
+  const source = path.resolve(__dirname, '../skills/yourpet/assets/runtime/model-renderer.js');
   const html = `<!doctype html><link rel="icon" href="data:,"><script>${readFileSync(source,'utf8')}</script><script>${fixture}</script>`;
   const server = createServer();
   const payload = new Promise(resolve=>server.on('request',async(request,response)=>{

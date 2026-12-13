@@ -1,0 +1,4 @@
+interface:
+  display_name: "YourPet"
+  short_description: "Build a 2.5D desktop pet from a picture and a motion clip"
+  default_prompt: "Use $yourpet to turn my image and HD motion clip into a chibi desktop pet. Preview the action and export a transparent 1080p60 video."

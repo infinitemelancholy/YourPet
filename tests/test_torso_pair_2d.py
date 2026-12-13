@@ -2,7 +2,7 @@ from copy import deepcopy
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'skills/codex-anime-pet/scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'skills/yourpet/scripts'))
 from petgen.source_depth import MODEL_SHA256
 from petgen.torso_pair_2d import COORDINATES, LANDMARKS, SCHEMA, collect_torso_pair_support, match_torso_pair
 

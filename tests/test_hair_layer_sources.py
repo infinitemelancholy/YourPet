@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 from PIL import Image
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/codex-anime-pet/scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/yourpet/scripts'))
 from petgen.hair_layer_sources import freeze_hair_volumes, load_hair_volumes
 from petgen.project import sha256
 from test_hair_volume_registration import cylindrical_volume

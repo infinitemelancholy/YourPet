@@ -1,9 +1,9 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
-const motion = require('../skills/codex-anime-pet/assets/runtime/motion-runtime.js');
-const native = require('../skills/codex-anime-pet/assets/runtime/native-player.js');
-const position = require('../skills/codex-anime-pet/assets/runtime/action-position-runtime.js');
-const transition = require('../skills/codex-anime-pet/assets/runtime/transition-runtime.js');
+const motion = require('../skills/yourpet/assets/runtime/motion-runtime.js');
+const native = require('../skills/yourpet/assets/runtime/native-player.js');
+const position = require('../skills/yourpet/assets/runtime/action-position-runtime.js');
+const transition = require('../skills/yourpet/assets/runtime/transition-runtime.js');
 
 const hold = 'interaction.drag.hold';
 const release = 'interaction.drag.release';

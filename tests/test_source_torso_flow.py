@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/codex-anime-pet/scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/yourpet/scripts'))
 from petgen.motion_reference import compile_observed_motion
 from petgen.torso_direction import summarize_torso_direction
 from petgen.torso_pair_2d import LANDMARKS, TORSO_FLOW_KEY, check_torso_flow, collect_torso_flow_support

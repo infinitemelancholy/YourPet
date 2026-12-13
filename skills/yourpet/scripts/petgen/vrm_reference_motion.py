@@ -137,7 +137,7 @@ def _write_vrma(output, rig, times, locals_, source, travel=None):
 
     extension = 'VRMC_vrm_animation'
     document = dict(
-        asset=dict(version='2.0', generator='Codex desktop pet generator'),
+        asset=dict(version='2.0', generator='YourPet'),
         scene=0, scenes=[dict(nodes=[0])], nodes=nodes,
         extensionsUsed=[extension],
         extensions={extension: dict(specVersion='1.0', humanoid=dict(

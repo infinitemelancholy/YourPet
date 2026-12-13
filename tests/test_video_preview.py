@@ -7,7 +7,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/codex-anime-pet/scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/yourpet/scripts'))
 from petgen.video_preview import _audio_track, _mux_audio, _source_audio_clock, _LOSSLESS_RGBA_OUTPUT, VP9_OUTPUT
 
 

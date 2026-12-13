@@ -205,7 +205,7 @@ async function verifyRegisteredSurfaceAlpha() {
 
 test('WebGL transparency and registered surface alpha',
   {skip: !executable && 'Chrome or Edge is required',timeout:60000},async t=>{
-  const script=path.resolve(__dirname,'../skills/codex-anime-pet/assets/runtime/model-renderer.js');
+  const script=path.resolve(__dirname,'../skills/yourpet/assets/runtime/model-renderer.js');
   const html='<!doctype html><link rel="icon" href="data:,"><script>'+readFileSync(script,'utf8')+'</script><script>'+fixture+'</script>';
   const profile=mkdtempSync(path.join(os.tmpdir(),'pet-transparent-audit-'));
   const server=createServer();

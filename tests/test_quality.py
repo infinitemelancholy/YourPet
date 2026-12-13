@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 
-SCRIPTS = Path(__file__).resolve().parents[1] / 'skills' / 'codex-anime-pet' / 'scripts'
+SCRIPTS = Path(__file__).resolve().parents[1] / 'skills' / 'yourpet' / 'scripts'
 sys.path.insert(0, str(SCRIPTS))
 
 from petgen.quality import (apply_capabilities, complete_coverage, create_ledger, installation_readiness,

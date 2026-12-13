@@ -8,7 +8,7 @@ import unittest
 import numpy as np
 from PIL import Image
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/codex-anime-pet/scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/yourpet/scripts"))
 
 from petgen.compact import build_compact_mesh
 from petgen.rig import build_rig

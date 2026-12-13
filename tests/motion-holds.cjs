@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
-const motion = require('../skills/codex-anime-pet/assets/runtime/motion-runtime.js');
-const transition = require('../skills/codex-anime-pet/assets/runtime/transition-runtime.js');
+const motion = require('../skills/yourpet/assets/runtime/motion-runtime.js');
+const transition = require('../skills/yourpet/assets/runtime/transition-runtime.js');
 
 const scene = {joint_parents: [-1], joint_rest: [[0,0,0]], joint_offsets: [[0,0,0]]};
 

@@ -7,7 +7,7 @@ import unittest
 from PIL import Image
 
 
-SKILL_ROOT = Path(__file__).resolve().parents[1] / 'skills' / 'codex-anime-pet'
+SKILL_ROOT = Path(__file__).resolve().parents[1] / 'skills' / 'yourpet'
 sys.path.insert(0, str(SKILL_ROOT / 'scripts'))
 
 from petgen.assembly import assemble_builds

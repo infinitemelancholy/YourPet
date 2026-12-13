@@ -3,7 +3,7 @@
 Build the shared VRM player and this worker with Node.js 22.12 or later. Run `npm ci` and `npm run build` in each directory. The command finds the build in `assets/vrm-fit/dist` by default. The worker uses the normal VRM renderer and mixer, with fixed-clock hand contact fitting during authoring.
 
 ```sh
-cd skills/codex-anime-pet/scripts
+cd skills/yourpet/scripts
 python -m petgen.vrm_fit_motion \
   --library path/to/library --revision vrm-REVISION --outfit outfit \
   --action action --output path/to/fitted.vrma

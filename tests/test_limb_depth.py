@@ -4,7 +4,7 @@ import sys
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/codex-anime-pet/scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/yourpet/scripts'))
 from petgen.limb_depth import _fit_elevations, _swapped_sides, refine_arm_depth
 from petgen.rig import forward_kinematics
 from petgen.source_depth import COORDINATES

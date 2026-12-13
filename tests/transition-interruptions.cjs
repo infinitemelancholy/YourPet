@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const runtime = require(path.resolve(__dirname, '../skills/codex-anime-pet/assets/runtime/transition-runtime.js'));
-const motion = require(path.resolve(__dirname, '../skills/codex-anime-pet/assets/runtime/motion-runtime.js'));
+const runtime = require(path.resolve(__dirname, '../skills/yourpet/assets/runtime/transition-runtime.js'));
+const motion = require(path.resolve(__dirname, '../skills/yourpet/assets/runtime/motion-runtime.js'));
 
 const rotation = [[1,0,0],[0,1,0],[0,0,1]];
 const matrix = [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];

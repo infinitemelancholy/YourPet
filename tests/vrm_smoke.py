@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 from PIL import Image
 
-CLI = Path(__file__).resolve().parents[1] / 'skills/codex-anime-pet/scripts/pet.py'
+CLI = Path(__file__).resolve().parents[1] / 'skills/yourpet/scripts/pet.py'
 
 
 def pet(*args):

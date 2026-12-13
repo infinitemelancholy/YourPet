@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/codex-anime-pet/scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/yourpet/scripts'))
 from petgen.source_pose_diagnostics import (
     SOURCE_POSE_PIXELS, inspect_source_pose_pixels, review_retargeted_pose, review_source_pose,
 )

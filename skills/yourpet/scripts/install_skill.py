@@ -17,7 +17,7 @@ from petgen.export import MODEL_RUNTIME_FILES
 from petgen.project_lock import project_write_lock
 from petgen.publication import inspect_text, selected
 
-NAME = "codex-anime-pet"
+NAME = "yourpet"
 SOURCE_DIRS = ("agents/", "references/", "scripts/", "assets/runtime/", "assets/audit/", "assets/vrm-player/", "assets/vrm-fit/", "assets/webview2-host/")
 
 
@@ -39,13 +39,13 @@ def install(source: Path, codex_home: Path, backup_root: Path) -> dict:
     skill_parent = fs.resolve(codex_home / "skills")
     target = fs.resolve(skill_parent / NAME)
     if not skill_parent.is_relative_to(codex_home) or target.parent != skill_parent or target.name != NAME:
-        raise ValueError("Target must be CODEX_HOME/skills/codex-anime-pet")
+        raise ValueError("Target must be CODEX_HOME/skills/yourpet")
     if source == target or source.is_relative_to(target) or target.is_relative_to(source):
         raise ValueError("Source and installed target must be separate trees")
     if backup_root.is_relative_to(skill_parent) or backup_root.is_relative_to(source):
         raise ValueError("Backup must be outside skills and the source package")
     header = fs.read_text(source / "SKILL.md", encoding="utf-8-sig")
-    if not re.search(r"^name:\s*codex-anime-pet\s*$", header, re.M):
+    if not re.search(r"^name:\s*yourpet\s*$", header, re.M):
         raise ValueError("Source SKILL.md must declare the fixed skill name")
     files, findings = [], []
     for path in sorted(fs.walk_files(source)):

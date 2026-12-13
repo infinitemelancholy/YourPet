@@ -6,7 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/codex-anime-pet/scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/yourpet/scripts'))
 from petgen.video_preview import _ALPHA_VIDEO_FILTER
 from petgen.webm_alpha import LOSSLESS_PLANE, VP9_OUTPUT, _stage_webm, mux_lossless_alpha
 

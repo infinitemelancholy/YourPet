@@ -1,10 +1,11 @@
 {
-  "name": "codex-desktop-pet-vrm-fit",
+  "name": "yourpet-vrm-player",
   "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc --noEmit && vite build"
+    "build": "tsc --noEmit && vite build --base ./ && vite build --config vite.host.config.ts",
+    "dev": "vite --host 127.0.0.1"
   },
   "dependencies": {
     "@pixiv/three-vrm": "3.6.1",

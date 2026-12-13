@@ -1,13 +1,13 @@
 ---
-name: codex-anime-pet
-description: Create, refine, preview and install a local single-character desktop pet from an illustration, portrait or compact mascot image and optional dance video. Use this for a Q版 2.5D desktop companion, natural idle motion, outfits and transparent 1080p60 animation from chat attachments. Supports rigged VRM imports.
+name: yourpet
+description: Create, refine, preview and install a local single-character desktop pet from an illustration, portrait or compact mascot image and optional HD gesture or dance video. Use this for a Q版 2.5D desktop companion, natural idle motion, outfits and transparent 1080p60 animation from chat attachments. Supports rigged VRM imports.
 ---
 
-# Codex anime pet
+# YourPet
 
 Create a consistent animated pet from the user's character pictures, keep private work outside the source repository, and install a verified result into their existing Codex pet host.
 
-## Character image and dance video in chat
+## Character image and action video in chat
 
 Use this path first for a new chibi pet with two attachments. Handle the intermediate work in Codex. The user supplies the character image and video. Keep the private workspace, generated artwork, subject choices, renders and rollback outside the repository. Use the installed skill directory as the working directory.
 

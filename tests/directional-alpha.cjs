@@ -110,7 +110,7 @@ test('directional color filters premultiplied paint and preserves auxiliary byte
   skip: !browser && 'Chrome or Edge is needed for the real WebGL test', timeout: 60000,
 }, async () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'pet-directional-alpha-'));
-  const source = path.resolve(__dirname, '../skills/codex-anime-pet/assets/runtime/model-renderer.js');
+  const source = path.resolve(__dirname, '../skills/yourpet/assets/runtime/model-renderer.js');
   const html = `<!doctype html><link rel="icon" href="data:,"><body><script>${readFileSync(source,'utf8')}</script><script>${fixture}</script>`;
   const server = createServer();
   const payload = new Promise(resolve => server.on('request', async (request,response) => {

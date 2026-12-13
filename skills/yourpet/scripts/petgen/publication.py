@@ -18,7 +18,7 @@ else:
 
 
 ROOT_FILES = frozenset({"README.md", "LICENSE", "NOTICE", ".gitignore", ".github/workflows/verify.yml"})
-SOURCE_ROOTS = ("skills/codex-anime-pet/", "generic-runtime/", "tests/")
+SOURCE_ROOTS = ("skills/yourpet/", "generic-runtime/", "tests/")
 SYNTHETIC_ROOT = "tests/fixtures/synthetic/"
 TEXT_SUFFIXES = frozenset({".py", ".js", ".cjs", ".mjs", ".json", ".yaml", ".yml", ".md", ".txt", ".html", ".css", ".vbs", ".toml"})
 PRIVATE_NAMES = ("ceci" + "lia", "law" + "rence", "haz" + "elita", "塞西" + "莉亚", "劳" + "伦斯", "海泽" + "丽塔")
@@ -35,9 +35,9 @@ def selected(relative: str) -> bool:
     path = Path(relative)
     if any(part in {".git", "__pycache__", "node_modules", ".venv"} for part in path.parts):
         return False
-    if relative.startswith(("skills/codex-anime-pet/assets/vrm-player/", "skills/codex-anime-pet/assets/vrm-fit/")):
+    if relative.startswith(("skills/yourpet/assets/vrm-player/", "skills/yourpet/assets/vrm-fit/")):
         return 'dist' not in path.parts and (path.suffix in {'.ts', '.json', '.md', '.html', '.css'} or path.name == '.gitignore')
-    if relative.startswith("skills/codex-anime-pet/assets/webview2-host/"):
+    if relative.startswith("skills/yourpet/assets/webview2-host/"):
         return path.suffix.lower() in {'.cs', '.ps1', '.md'}
     if relative in ROOT_FILES:
         return True

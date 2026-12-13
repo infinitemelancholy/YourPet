@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-SKILL_SOURCE = Path(__file__).resolve().parents[1] / 'skills/codex-anime-pet'
+SKILL_SOURCE = Path(__file__).resolve().parents[1] / 'skills/yourpet'
 sys.path.insert(0, str(SKILL_SOURCE / 'scripts'))
 import install_skill
 
@@ -46,7 +46,7 @@ class SkillInstallRecoveryTest(unittest.TestCase):
             def overlap(source, destination):
                 if source.name == 'candidate' and destination == target:
                     self.assertFalse(target.exists())
-                    with self.assertRaisesRegex(RuntimeError, 'Another command is updating codex-anime-pet'):
+                    with self.assertRaisesRegex(RuntimeError, 'Another command is updating yourpet'):
                         install_skill.install(SKILL_SOURCE, home, backups)
                 rename(source, destination)
 

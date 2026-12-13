@@ -8,7 +8,7 @@ import unittest
 from PIL import Image
 
 
-SCRIPTS = Path(__file__).resolve().parents[1] / 'skills/codex-anime-pet/scripts'
+SCRIPTS = Path(__file__).resolve().parents[1] / 'skills/yourpet/scripts'
 
 
 class ProjectConcurrencyTest(unittest.TestCase):

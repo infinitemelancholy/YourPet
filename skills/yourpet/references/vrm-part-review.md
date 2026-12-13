@@ -3,7 +3,7 @@
 Use the VRM library part review with a frozen revision, an outfit ID, and a local output directory. Chrome or Edge and the Python websocket-client package are required. The command uses the browser already installed on the machine.
 
 ```sh
-python skills/codex-anime-pet/scripts/pet.py vrm-review-parts \
+python skills/yourpet/scripts/pet.py vrm-review-parts \
   --library path/to/library --revision vrm-REVISION --outfit classic \
   --output path/to/review --action dance --time 0.5
 ```

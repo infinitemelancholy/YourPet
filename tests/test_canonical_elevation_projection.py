@@ -5,7 +5,7 @@ import unittest
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-scripts = ROOT / 'skills' / 'codex-anime-pet' / 'scripts'
+scripts = ROOT / 'skills' / 'yourpet' / 'scripts'
 sys.path.insert(0, str(scripts if scripts.is_dir() else ROOT / 'scripts'))
 from petgen.multiview import _canonical_elevation_charts, _front_area_unoccluded, _front_chart_visibility
 

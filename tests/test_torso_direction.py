@@ -2,7 +2,7 @@ from pathlib import Path
 import sys
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/codex-anime-pet/scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/yourpet/scripts"))
 from petgen.torso_direction import summarize_torso_direction
 
 

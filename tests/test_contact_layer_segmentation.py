@@ -9,7 +9,7 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/codex-anime-pet/scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/yourpet/scripts"))
 
 from petgen.project import sha256
 from petgen.segmentation import segment_project
