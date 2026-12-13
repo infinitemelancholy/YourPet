@@ -194,14 +194,20 @@ clearance => {
   // Project each sleeve section out of the chest in torso-local coordinates.
   // Keep room for the lining behind the elbow. Each pass restores both link
   // lengths, so a wide cuff cannot stretch the skeleton to reach a target.
-  function clearSleeve(side, shoulder, joint, end, upperLength, lowerLength) {
+  function clearSleeve(side, shoulder, joint, end, upperLength, lowerLength, sourceWrist) {
     const {radius, arms: profiles} = clearance
     const radii = profiles[side]
     const inv = axes.copy(chest.matrixWorld).invert()
     const origin = shoulder.clone().applyMatrix4(inv)
     const elbow = joint.clone().add(shoulder).applyMatrix4(inv)
     const wrist = end.clone().add(shoulder).applyMatrix4(inv)
+    const goal = sourceWrist.clone().applyMatrix4(inv)
     const outward = Math.sign(origin.x)
+    // A folded forearm can reach the cheek without raising the elbow.
+    // Recover height beyond that reach, fading out across the face so
+    // the elbow can travel in front of the chin.
+    const sameSide = Math.min(1,Math.max(0,goal.x/origin.x))
+    const lift = sameSide*Math.min(1,Math.max(0,(goal.y-origin.y-lowerLength)/(.5*upperLength)))
     if (bands) expandSleeve(side, outward)
     const forearm = wrist.clone().sub(elbow).normalize()
     const projectedNormal = v => point.clone().set(-v.y,v.x,0).normalize()
@@ -243,6 +249,11 @@ clearance => {
       // Recover the projected directions of both links in proportion to
       // contact. Leave the final four passes for clearance and link lengths.
       if (headWeight && pass<28) {
+        // A rigid sleeve can clear the cheek by dropping the wrist. Pull
+        // back toward its projected position before restoring link lengths.
+        const reach = lift*headWeight
+        wrist.x += .32*reach*(goal.x-wrist.x)
+        wrist.y += .53*reach*Math.max(0,goal.y-wrist.y)
         const upper = change.subVectors(elbow,origin).dot(upperNormal)
         elbow.addScaledVector(upperNormal,-.24*upper*headWeight)
         const lower = change.subVectors(wrist,elbow).dot(lowerNormal)
@@ -287,7 +298,7 @@ clearance => {
     const project=(a*a-b*b+length*length)/(2*length)
     const joint=axis.clone().multiplyScalar(project).addScaledVector(bend.normalize(), Math.sqrt(Math.max(0,a*a-project*project)))
     const end=axis.clone().multiplyScalar(length)
-    if (clearance) clearSleeve(side, u, joint, end, a, b)
+    if (clearance) clearSleeve(side, u, joint, end, a, b, w)
     const rotate=(node,x,y)=>{
       const change=node.quaternion.clone().setFromUnitVectors(x.normalize(),y.normalize())
       node.quaternion.copy(rotation(node.parent).invert().multiply(change).multiply(rotation(node)))

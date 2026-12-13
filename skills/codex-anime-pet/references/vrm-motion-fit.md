@@ -35,6 +35,8 @@ When a single cutout includes the shirt and hem, the builder sets `torsoContour`
 
 On cutout models with a separate head, the fitter also measures the posed front of the head along directions facing forward, sideways and down. This lets a raised cuff clear the chin and cheek. The solver steers the arm back toward the projected gesture during contact and preserves both segment lengths. Check the elbow, cuff and palm as the hand rises past the chin, moves across the forehead and returns. The available reach depends on head depth and sleeve width. This method assumes a front-facing gesture and open sides. Check reaches behind the back separately.
 
+When the intended wrist position rises more than one forearm length above the shoulder, the solver also pulls it toward the original projected reach. It reduces this correction as the wrist approaches the centre of the face. This allows a gesture across the forehead to pass in front of the cheek. The final passes enforce contact clearance and link lengths.
+
 When loading a `torsoContour` outfit the player measures the resting sleeve and torso at several heights. It rotates each resting upper arm at the shoulder to leave room for breathing and sway. It computes this offset once per outfit load. The dance starts from the animation's own rotations. Check the transition back to idle and both profiles, especially on round bodies or flared sleeves.
 
 ### Comparing raised wrists
