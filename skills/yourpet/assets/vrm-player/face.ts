@@ -15,6 +15,10 @@ uniform vec2 petBrow;
 uniform vec2 petSquint;
 uniform vec2 petCorners;
 uniform sampler2D petSocket;
+uniform sampler2D petPaint;
+uniform bool petAuthored;
+uniform vec2 petTile;
+uniform vec3 petStyles[4];
 uniform bool petFitted;
 uniform vec4 petTension; // upper lip, lateral stretch, pressure, rounding
 uniform bool petCompact;
@@ -77,6 +81,12 @@ vec3 petExpression(vec3 base, vec2 tex) {
     }
     float joyLine = smoothstep(.14,.91,smile);
     float arc = mix(.26-.55*xx,-.145+.72*xx,joyLine)-.087*outer;
+    float lineWidth = .061+.093*weight;
+    if (petAuthored) {
+      vec3 style = mix(first ? petStyles[0] : petStyles[1],first ? petStyles[2] : petStyles[3],joyLine);
+      arc = mix(.26,-.145,joyLine)+style.x*xx+style.y*outer;
+      lineWidth = style.z;
+    }
     float meeting = arc + .064*(upper+bottom-.10);
     float lid = mix(mix(-.96+1.14*xx,upper,.30),meeting,shut);
     float lower = mix(mix(1.02-1.28*xx,bottom,.24)-.18*max(0.,squint),meeting,shut*shut);
@@ -91,7 +101,7 @@ vec3 petExpression(vec3 base, vec2 tex) {
     float cheek = smoothstep(.08,.87,p.y);
     vec3 shade = socket.rgb*(1.-vec3(.06,.18,.19)*fold-.025*smoothstep(.12,.90,-p.y));
     shade = mix(shade,vec3(1.,.28,.24),(.047+.085*smile)*cheek);
-    float width = (.061+.093*weight+.054*outer)*taper;
+    float width = (lineWidth+.054*outer)*taper;
     float line = softEdge(abs(p.y-lid)-width,aa)*taper;
     if (!petCompact) {
       float wing = softEdge(abs(p.y-lid+.86*(outer-.56))-.072,aa)*softEdge(abs(outer-.68)-.14,aa);
@@ -106,7 +116,7 @@ vec3 petExpression(vec3 base, vec2 tex) {
   }
 
   float mood = max(max(max(smile,surprise),joy),max(max(petTension.x,petTension.w),length(petCorners)));
-  if (mood>.001 && length(m)<max(1.65,petRadii.z/petRadii.x+.36)) {
+  if ((petAuthored || mood>.001) && length(m)<max(1.65,petRadii.z/petRadii.x+.36)) {
     float rest = petRadii.z/petRadii.x;
     float halfWidth = mix(min(.68,rest),max(.58,min(.83,rest*.95)),smile);
     halfWidth += .24*petTension.y;
@@ -141,79 +151,68 @@ vec3 petExpression(vec3 base, vec2 tex) {
     interior = mix(interior,vec3(1.,.89,.82),teeth*softEdge(m.y-mid-.016,aa));
     vec3 lips = mix(ink,interior,softEdge(edge+.075,aa)*smoothstep(.09,.36,gap));
     colour = mix(colour,lips,softEdge(edge,aa*.76));
-    base = mix(base,colour,smoothstep(.0,.29,mood));
+    if (petAuthored) {
+      // Limit authored lip paint to pigment that differs from the
+      // surrounding portrait. Keep blush and the chin on the head.
+      vec2 at = vec2(.52,.817)+m*vec2(.12,.11);
+      vec3 painted = texture2D(petPaint,(petTile+at)/vec2(3.,2.)).rgb;
+      vec3 neutral = texture2D(petPaint,(petTile+vec2(.52,.724))/vec2(3.,2.)).rgb;
+      float change = smoothstep(.048,.21,length(neutral-painted));
+      painted *= 1.-.38*smoothstep(.13,.44,painted.r-painted.g)*step(petTile.y,.5)*step(petTile.x,1.5);
+      float lipMask = 1.-smoothstep(.70,.93,length(m*vec2(1.,1.44)));
+      base = mix(mix(base,mouthSkin,clean),painted,change*lipMask);
+    } else {
+      base = mix(base,colour,smoothstep(.0,.29,mood));
+    }
   }
   return base;
 }
 `
 
-// A 3 x 2 sheet is registered against the original open eyes and mouth.
-// The base map keeps its iris detail, hairline, silhouette and lighting.
-const portraitShader = /* glsl */ `
-uniform sampler2D petPaint;
-uniform vec4 petMood;
-uniform vec2 petLids;
-uniform vec2 petTile;
-uniform vec4 petEyes;
-uniform vec2 petMouth;
-uniform vec3 petRadii;
-uniform vec2 petGaze;
-
-vec3 facePaint(vec2 at) {
-  return texture2D(petPaint,(petTile+clamp(at,.002,.998))/vec2(3.,2.)).rgb;
-}
-
-vec3 petExpression(vec3 base, vec2 uv) {
-  vec2 size = vec2(textureSize(map,0));
-  vec2 pos = uv * size;
-  vec2 center = (petEyes.xy+petEyes.zw)*.5;
-  vec2 h = normalize(petEyes.zw-petEyes.xy);
-  mat2 axis = mat2(h.x,-h.y,h.y,h.x);
-  vec2 eye = dot(pos-center,h)<0. ? petEyes.xy : petEyes.zw;
-  vec2 local = (axis*(pos-eye))/petRadii.xy;
-  float iris = 1.-smoothstep(.23,.70,length(local));
-  base = mix(base,texture2D(map,uv-petGaze*iris*petRadii.xy/size).rgb,iris);
-  float shut = eye.x < petEyes.z ? petLids.x : petLids.y;
-  if (shut>.001 && length(local)<1.68) {
-    // Slide the painted lashes over a stationary iris. The upper lid
-    // travels farther, while the lower lid rises with the cheek.
-    float happy = smoothstep(.38,.92,petMood.x);
-    float x = local.x;
-    float x2 = min(1.,x*x);
-    float openTop = -.81+.54*x2;
-    float meeting = mix(.27-.19*x2,-.09+.34*x2,happy);
-    float top = mix(openTop,meeting,shut);
-    float bottom = mix(1.07-.39*x2,meeting,shut);
-    float cover = max(smoothstep(-.16,.03,top-local.y),
-                      smoothstep(-.06,.12,local.y-bottom));
-    float mask = 1.-smoothstep(1.02,1.32,length(local*vec2(.90,1.)));
-    float dx = dot(eye-center,h)<0. ? -1. : 1.;
-    float tileX = .52+dx*.221+x*.133;
-    float travel = local.y-top;
-    vec2 at = vec2(tileX,.648-.011*dx+(travel+meeting)*.112);
-    // Sample only skin and the lash line. Bangs and the jaw stay on the base mesh.
-    at.y = clamp(at.y,.562,.735);
-    vec3 relaxed = texture2D(petPaint,(vec2(0.,1.)+at)/vec2(3.,2.)).rgb;
-    vec3 smiling = texture2D(petPaint,(vec2(1.,1.)+at)/vec2(3.,2.)).rgb;
-    vec3 lid = mix(relaxed,smiling,happy);
-    float opacity = max(cover,smoothstep(.84,.99,shut));
-    base = mix(base,lid,mask*opacity*smoothstep(.0,.18,shut));
+// Measure the ink in the two closed-eye portraits once. A portrait may
+// have different bangs, eye spacing or skin tones from the fitted head.
+// Only transfer curvature, slope and weight to the moving lash.
+function lashStyles(image: ImageBitmap) {
+  const size = image.width/3
+  const canvas = document.createElement('canvas')
+  canvas.width = 2*size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')!
+  ctx.drawImage(image,0,-size)
+  const {data} = ctx.getImageData(0,0,canvas.width,size)
+  function sample(tile: number, u: number) {
+    const x = Math.round((tile+u)*size)
+    const runs: {mid: number; width: number; score: number}[] = []
+    let start = -1
+    for (let y=Math.floor(.54*size); y<.76*size; y++) {
+      const i = 4*(y*canvas.width+x)
+      const ink = .3*data[i]+.55*data[i+1]+.15*data[i+2]<98
+      if (ink && start<0) start=y
+      if (!ink && start>=0) {
+        const mid = (start+y)*.5/size, width = (y-start)/size
+        if (width<.065) runs.push({mid,width,score:Math.abs(mid-.65)-Math.min(width,.022)})
+        start=-1
+      }
+    }
+    return runs.sort((a,b) => a.score-b.score)[0]
   }
-  float blush = 1.-smoothstep(.05,1.,length((local-vec2(.0,1.22))*vec2(.96,1.83)));
-  base = mix(base,vec3(1.,.39,.39),blush*(.085*petMood.x+.10*petMood.y));
-  vec2 m = axis*(pos-petMouth)/petRadii.x;
-  vec2 at = vec2(.52,.802)+m*vec2(.12,.105);
-  float region = 1.-smoothstep(.55,.95,length(m*vec2(1.,1.57)));
-  if (region>0.) {
-    vec3 lip = facePaint(at);
-    // Retain thin rose lip lines after the desktop compositor downsamples.
-    float red = max(0.,lip.r-lip.g-.17);
-    lip *= 1.-min(.45,red*1.8);
-    base = mix(base,lip,region);
+  const styles: Vector3[] = []
+  for (const tile of [0,1]) {
+    for (const sign of [-1,1]) {
+      const center = .52+.206*sign
+      const [inner,mid,outer] = [-.06,0,.06].map(x => sample(tile,center+x*sign))
+      if (!inner || !mid || !outer) {
+        styles.push(new Vector3(tile ? .72 : -.55,-.087,.08))
+        continue
+      }
+      const curve = (.5*(inner.mid+outer.mid)-mid.mid)*29
+      const slope = (outer.mid-inner.mid)*7.
+      styles.push(new Vector3(Math.max(-.86,Math.min(.86,curve)),Math.max(-.24,Math.min(.24,slope)),
+                              Math.max(.052,Math.min(.15,mid.width*4))))
+    }
   }
-  return base;
+  return styles
 }
-`
 
 function pulse(time: number, start: number, end: number, fade: number): number {
   const t = Math.min(1, Math.max(0, Math.min(time - start, end - time) / fade))
@@ -235,6 +234,7 @@ export async function bindFace(vrm: VRM, points: number[], paint?: ArrayBuffer, 
     portrait.flipY = false
     portrait.needsUpdate = true
   }
+  const styles = portrait ? lashStyles(portrait.image) : Array.from({length:4},() => new Vector3())
   const mood = new Vector4(0, 0, 0, 0)
   const lids = new Vector2()
   const gaze = new Vector2()
@@ -267,11 +267,12 @@ export async function bindFace(vrm: VRM, points: number[], paint?: ArrayBuffer, 
           petMood: { value: mood }, petLids: { value: lids }, petGaze: { value: gaze }, petCompact: { value: compact },
           petBrow: { value: brow }, petSquint: { value: squint }, petCorners: { value: corners },
           petTension: { value: tension },
+          petAuthored: { value: !!portrait }, petStyles: { value: styles },
           petSocket: { value: socket }, petFitted: { value: !!socket },
         })
         // The generator uses the same texture for lit and shaded MToon paint.
         shader.fragmentShader = shader.fragmentShader
-          .replace('void main()', (portrait ? portraitShader : faceShader) + '\nvoid main()')
+          .replace('void main()', faceShader + '\nvoid main()')
           .replace('vec4 sampledDiffuseColor = texture2D( map, mapUv );',
                    '$&\n    sampledDiffuseColor.rgb = petExpression(sampledDiffuseColor.rgb, mapUv);')
           .replace('texture2D( shadeMultiplyTexture, shadeMultiplyTextureUv ).rgb;', 'sampledDiffuseColor.rgb;')

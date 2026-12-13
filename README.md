@@ -76,6 +76,8 @@ For a humanoid, YourPet estimates which side of each hand faces the camera, bend
 
 The render receipt lists the fitted joints under `skeleton` and the resulting mesh names under `surfaces`. Review the blink at normal speed and paused halfway. Check that bangs, glasses and eyebrows stay in place. `motion.gestureCoverage.softEyes` counts frames with low detail around the eyes. YourPet reduces the blink strength on those frames to limit false closures.
 
+For custom eyelash shapes and lip artwork, Codex can prepare an optional [six-expression sheet](skills/yourpet/references/chat-expressions.md). The player measures the lashes in the two closed-eye portraits and applies their shape to each fitted eyelid. A new video can reuse the same artwork.
+
 The [hand](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker) and [face](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker) models run locally. Check `motion.gestureCoverage` for the number of source frames with usable measurements. When a hand turns edge-on or disappears, the player may lose the palm direction or finger pose. Long sleeves and short arms can change where the fingers meet the face.
 
 ## Command line

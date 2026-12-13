@@ -123,23 +123,33 @@ def eyelids(tile, landmarks):
         edge = gaussian_filter(np.where(foreground & ~eye,0.,edge), .49)
         # Reconstruct the temple behind protruding outer lashes. Follow
         # the side lock from the cheek, keeping its ink edge continuous.
-        low = (y>.55) & (y<.79) & (x>.87) & (x<1.44) & (dist>81.) & ~white
-        anchor = np.min(np.where(low,x,1.46),axis=1)
-        if np.count_nonzero(anchor<1.46) >= .16*h:
-            rim = np.median(anchor[anchor<1.46])
-            across = x-rim+.045*y
-            # Continue the contour between two undisturbed rows. The
-            # side lock must fill the space exposed by the moving lash.
-            band = np.clip((.96-abs(y+.08))*3.3,0.,1.)
-            over = np.clip((across+.25)*6.,0.,1.) * np.clip((.34-across)*5.,0.,1.)
-            extension = (x>.70)*band*over
-            edge = np.maximum(edge,extension)
-            sample = patch[(y>.49)&(y<.87)&(x>=rim)&(x<rim+.19)]
-            if len(sample):
-                dark,light = np.percentile(sample,[9,74],axis=0)
-                lock = dark + (light-dark)*np.clip((across-.017)*w*.37,0.,1.)[:,:,None]
-                alpha = np.clip(across*w+.36,0.,1.)*np.clip((x-.70)*6.,0.,1.)
-                shade += (lock-shade)*alpha[:,:,None]
+        rim = (x>.86) & (x<1.44) & (dist>81.) & ~white
+        low = rim & (y>.53) & (y<.82)
+        if low.any():
+            # Interpolate in the eye's frame, including tilted faces.
+            # A straight vertical fill can cut off a curved frame or curl.
+            v = np.rint(y*h).astype(int)
+            row_id = v-v.min()
+            anchors = np.full(row_id.max()+1,np.inf)
+            np.minimum.at(anchors,row_id[rim],x[rim])
+            lower = anchors[np.unique(row_id[low])]
+            if len(lower)>=.16*h:
+                below = np.median(lower)
+                high = rim & (y<-.80) & (y>-1.06)
+                upper = anchors[np.unique(row_id[high])]
+                above = np.clip(np.median(upper),below-.26,below+.13) if len(upper) else below
+                t = np.clip((y+.91)/1.58,0.,1.)
+                curve = (1.-t)*above+t*below+4*t*(1.-t)*(.06+.30*max(0.,below-above))
+                across = x-curve
+                band = np.clip((.92-abs(y+.06))*3.2,0.,1.)
+                hide = np.clip((.38-across)*5.,0.,1.)*np.clip((x-.64)*4.,0.,1.)
+                edge = np.maximum(edge,band*hide)
+                swatch = patch[low & (x>=below-.02) & (x<below+.20)]
+                if len(swatch):
+                    dark,light = np.percentile(swatch,[8,79],axis=0)
+                    lock = dark + (light-dark)*np.clip((across-.012)*w*.34,0.,1.)[:,:,None]
+                    alpha = np.clip(across*w*.69+.48,0.,1.)*np.clip((x-.66)*5.,0.,1.)
+                    shade += (lock-shade)*alpha[:,:,None]
         edge = gaussian_filter(edge,.50)
         edge[eye] = 1.
         edge = np.maximum(edge,gaussian_filter(crease.astype(float),.7))
