@@ -22,6 +22,7 @@ def parser():
     chat.add_argument('--workspace', type=Path, help='Defaults to a private directory for this attachment pair')
     chat.add_argument('--body', choices=('humanoid', 'compact'), help='Use compact for a single head and torso silhouette')
     chat.add_argument('--sheet', type=Path, help='Reviewed cutouts produced by the image tool')
+    chat.add_argument('--outfit-of', type=Path, help='Reuse a rendered humanoid chat workspace for a new six-piece outfit')
     chat.add_argument('--profiles', type=Path, help='Reviewed 2 by 2 side views for a humanoid cutout sheet')
     chat.add_argument('--expressions', type=Path, help='Reviewed three by two PNG expression sheet')
     chat.add_argument('--face', type=float, nargs=9, metavar='PX',
@@ -246,7 +247,7 @@ def dispatch(args):
         from .chat import run
         return run(args.image, args.video, workspace=args.workspace, sheet=args.sheet, profiles=args.profiles,
                    body=args.body, face=args.face, expressions=args.expressions, proportions=args.proportions,
-                   actor=args.actor_track_id, selection=args.selection)
+                   actor=args.actor_track_id, selection=args.selection, outfit_of=args.outfit_of)
     if args.command == 'vrm-setup':
         from .vrm_setup import setup
         return setup()

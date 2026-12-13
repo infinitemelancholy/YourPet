@@ -199,7 +199,7 @@ def _hair(chin, pieces, tip):
     return float(np.clip(chin*face/crown, chin, 1.))
 
 
-def estimate(reference, sheet, layout, compact):
+def estimate(reference, sheet, layout, compact, character=None):
     """Measure a standing reference. A portrait still supplies hair via the cutouts."""
     mask, boxes = layout
     pieces = [mask[y:end, x:right] for x, y, right, end in boxes]
@@ -213,8 +213,15 @@ def estimate(reference, sheet, layout, compact):
         with Image.open(sheet) as atlas:
             pixels = np.asarray(atlas.convert('RGB'))
         tiles = [pixels[y:end, x:right] for x, y, right, end in boxes]
-        figure = _figure(reference, (tiles[2], pieces[2]))
-        body = _humanoid(*figure, pieces[2]) if figure is not None else None
+        garment = 0 if character else 2
+        figure = _figure(reference, (tiles[garment], pieces[garment]))
+        body = _humanoid(*figure, pieces[garment]) if figure is not None else None
+        if character:
+            chin, hem, hair = character
+            if body:
+                fitted, end, _ = body
+                hem = chin + (end-fitted)*(1-chin)/(1-fitted)
+            return [chin, round(hem, 3), hair], 'reference' if body else 'sheet'
         chin, hem, original = body or (.34, .76, None)
         tip = None
         if body:

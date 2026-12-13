@@ -180,13 +180,24 @@ def build(parts_file, output, rig_file=None):
             return np.array(opened.convert('RGBA'))
 
     front = pixels(source['front'])
+    # Cutout crops are local to their own atlas. A shared head and a new
+    # garment can have unrelated sheet resolutions and cell layouts.
+    sheets = {source['front']: front}
+    atlases = {}
+    for part in source['parts']:
+        if part.get('surface') == 'cutout':
+            name = part.get('png', source['front'])
+            if name not in sheets:
+                with Image.open(root/name) as image:
+                    sheets[name] = np.array(image.convert('RGBA'))
+            atlases[part['id']] = sheets[name]
     from .sheet_details import describe, surface_groups
     lids = None
     if source.get('eyeSockets'):
         from .face_topology import eyelids
-        box = next(p['crop'] for p in source['parts'] if p['id'] in ('head','body'))
-        x0,y0,x1,y1 = box
-        lids = eyelids(front[y0:y1,x0:x1],source['eyeSockets'])
+        face = next(p for p in source['parts'] if p['id'] in ('head','body'))
+        x0,y0,x1,y1 = face['crop']
+        lids = eyelids(atlases.get(face['id'], front)[y0:y1,x0:x1],source['eyeSockets'])
     owners = None
     if source.get('ownerMask'):
         path = root/source['ownerMask']
@@ -210,7 +221,7 @@ def build(parts_file, output, rig_file=None):
     if not np.isfinite(figure_height) or figure_height <= 0:
         raise ValueError('The rest figure height in pixels must be positive')
     features = source.get('eyeSockets')
-    layers = describe(source['parts'],front,features,lids,figure_height) if source.get('splitDetails') else {}
+    layers = describe(source['parts'],atlases,features,lids,figure_height) if source.get('splitDetails') else {}
     meters = 1.3 / figure_height
     units = np.array([meters, -meters, meters])
     parents = {k: PARENTS[k] for k in rest}
@@ -283,7 +294,7 @@ def build(parts_file, output, rig_file=None):
     profile_sheets = {}
     for part in source['parts']:
         if part.get('png'):
-            rgba = pixels(part['png'])
+            rgba = atlases[part['id']] if part.get('surface') == 'cutout' else pixels(part['png'])
             visibility = pixels(part['observedFrontPng'])[:,:,3] >= 128 if part.get('observedFrontPng') else None
         else:
             if owners is None or not isinstance(part.get('owner'),int):

@@ -16,7 +16,7 @@ def _seam(tile, start, stop):
     return int(rows[np.argmax(score[rows])]+1)
 
 
-def describe(parts, atlas, landmarks, lids, height):
+def describe(parts, atlases, landmarks, lids, height):
     """Keep edit boundaries independent of the viewing angle and animation."""
     layers = {}
     humanoid = any(part['id']=='head' for part in parts)
@@ -25,7 +25,7 @@ def describe(parts, atlas, landmarks, lids, height):
             continue
         name = part['id']
         x0,y0,x1,y1 = part['crop']
-        tile = atlas[y0:y1,x0:x1]
+        tile = atlases[name][y0:y1,x0:x1]
         h,w = tile.shape[:2]
         px,py,width,depth = part['placement']
         j,i = np.indices((h,w))

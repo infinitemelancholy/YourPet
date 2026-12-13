@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/yourpet/scripts'))
-from petgen import project
+from petgen import project, sheet_model, wardrobe
 from petgen.chat import _previous_artwork
 from petgen.face_landmarks import locate
 from petgen.face_topology import eyelids
@@ -15,6 +15,52 @@ from petgen.sheet_proportions import _compact, _hair, _visible_tip
 
 
 class ChatArtworkTest(unittest.TestCase):
+    def test_new_sleeves_fit_the_character_without_moving_the_face_or_hands(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            original = root/'portrait'
+            look = root/'coat'
+            project.create_project(original)
+            project.create_project(look)
+            pixels = np.zeros((320, 640, 4), np.uint8)
+            for x in range(4):
+                pixels[10:140, x*160+20:x*160+140] = (80, 100, 120, 255)
+                pixels[170:310, x*160+55:x*160+105] = (240, 195, 160, 255)
+            Image.fromarray(pixels).save(root/'parts.png')
+            Image.new('RGB', (64, 64), 'blue').save(root/'portrait.png')
+            src = project.import_reference(original, root/'portrait.png')
+            item = project.import_reference(original, root/'parts.png', role='surface', origin='generated',
+                                            references=[src['id']], receipt='chat-cutouts-v1')
+            (original/'renders'/'one').mkdir(parents=True)
+            base = sheet_model.register(original/item['path'], original/'renders'/'one'/'parts.json')
+            prefs = dict(body='humanoid', revision='one', sheet=item['id'], proportions=[.34, .76, .64],
+                         face=[35, 76, 85, 76, 60, 99, 14, 11, 8])
+            project.write_json(original/'chat.json', prefs)
+            identity = wardrobe.freeze(look, wardrobe.character(original))
+            original.rename(root/'retired')
+            # Different canvas and angled sleeves. The new hand drawings
+            # mark the cuff, without dictating a new bind pose or palm.
+            cloth = np.zeros((360, 520, 4), np.uint8)
+            for x in (20, 290):
+                cloth[10:165, x:x+180] = (120, 40, 60, 255)
+            for x in (30, 155, 280, 405):
+                for row in range(160):
+                    start = x + row//4
+                    cloth[row+184, start:start+45] = (80, 20, 30, 255)
+            Image.fromarray(cloth).save(look/'coat.png')
+            result = sheet_model.register(look/'coat.png', look/'parts.json', hem=.84,
+                                          identity=identity, workspace=look)
+            old = {p['id']:p for p in base['parts']}
+            new = {p['id']:p for p in result['parts']}
+            self.assertEqual(result['joints'], base['joints'])
+            self.assertEqual(new['head']['crop'], old['head']['crop'])
+            self.assertEqual(new['hair']['placement'], old['hair']['placement'])
+            self.assertTrue(Path(result['front']).is_file())
+            self.assertNotEqual(new['head']['png'], new['outfit']['png'])
+            for side in ('left', 'right'):
+                self.assertEqual(new[side+'Palm']['handForm'], old[side+'Palm']['handForm'])
+                self.assertLess(new[side+'Arm']['wristShift'], -5.)
+
     def test_blink_retires_the_separate_lid_fold_but_keeps_brow_and_fringe(self):
         for skin in ((246,211,185),(184,115,81)):
             with self.subTest(skin=skin):

@@ -68,7 +68,7 @@ def _previous_artwork(projects, image_id, body):
     for settings in sorted(projects.glob(image_id[:16] + '-*/chat.json')):
         folder = settings.parent
         saved = json.loads(settings.read_bytes())
-        if 'revision' not in saved or (body and body != saved['body']):
+        if 'revision' not in saved or saved.get('identity') or (body and body != saved['body']):
             continue
         receipt = folder/'renders'/saved['revision']/'render.json'
         if not receipt.is_file():
@@ -98,17 +98,32 @@ def _previous_artwork(projects, image_id, body):
 
 
 def run(image, video, *, workspace=None, sheet=None, profiles=None, body=None, face=None, expressions=None,
-        proportions=None, actor=None, selection=None):
+        proportions=None, actor=None, selection=None, outfit_of=None):
     from .motion_reference import analyze_project_motion
+    from . import wardrobe
 
     image_id = project.sha256(image)
     video_id = project.sha256(video)
     key = image_id[:16] + '-' + video_id[:16]
+    base = wardrobe.character(outfit_of) if outfit_of else None
+    if base:
+        key += '-outfit-' + base['revision']
     root = Path(workspace or project.DATA_ROOT/'projects'/key).resolve()
     if not (root/'project.json').exists():
         project.create_project(root, name=Path(image).stem)
     with project_write_lock(root):
         _, doc = project.load_project(root)
+        settings = root/'chat.json'
+        saved = json.loads(settings.read_bytes()) if settings.is_file() else {}
+        identity = saved.get('identity')
+        if base and saved and (not identity or identity['revision'] != base['revision']):
+            raise ValueError('Choose a separate workspace for a new character or outfit')
+        if identity or base:
+            fixed = identity or base
+            if body == 'compact' or face is not None or expressions:
+                raise ValueError('An outfit inherits the humanoid body, face and expressions from its character')
+            if proportions and proportions[::2] != fixed['proportions'][::2]:
+                raise ValueError('An outfit can change only the hem in --proportions')
         for kind, digest in (('character', image_id), ('motion', video_id)):
             if any(r['role'] == kind and r['origin'] in ('uploaded', 'linked') and r['sha256'] != digest
                    for r in doc['references']):
@@ -116,6 +131,11 @@ def run(image, video, *, workspace=None, sheet=None, profiles=None, body=None, f
         art = project.import_reference(root, image, role='character')
         clip = project.import_reference(root, video, role='motion')
         context = dict(workspace=str(root), image=str(root/art['path']), video=str(root/clip['path']))
+        if base and not identity:
+            identity = wardrobe.freeze(root, base)
+            project.write_json(settings, dict(identity=identity))
+        if identity:
+            context['characterRevision'] = identity['revision']
         analysis = root/'motion'/video_id
         result = analysis/'observations.json'
         record = analysis/'analysis.json'
@@ -132,11 +152,9 @@ def run(image, video, *, workspace=None, sheet=None, profiles=None, body=None, f
         context.update(observations=str(result), tracks=dict(tracks), frames=report['frameCount'])
         if not tracks:
             raise ValueError('No tracked person in this video. Inspect the input and detection report')
-        settings = root/'chat.json'
-        saved = json.loads(settings.read_bytes()) if settings.is_file() else {}
         face_source = 'explicit' if face is not None else None
         proportion_source = 'explicit' if proportions is not None else None
-        if workspace is None and not saved and not sheet:
+        if workspace is None and not identity and not saved and not sheet:
             previous = _previous_artwork(root.parent, image_id, body)
             if previous:
                 artwork, folder, sheet, paint, sides = previous
@@ -162,12 +180,17 @@ def run(image, video, *, workspace=None, sheet=None, profiles=None, body=None, f
             context['foregroundTrack'] = auto[0] if auto else None
         if sheet:
             texture = project.import_reference(root, sheet, role='surface', origin='generated',
-                                               references=(art['id'],), receipt='chat-cutouts-v1')
+                                               references=(art['id'],), receipt='chat-outfit-v1' if identity else 'chat-cutouts-v1')
         else:
             texture = next((entry for entry in doc['references']
                             if entry['id'] == saved.get('sheet') and entry.get('references') == [art['id']]
                             and body == saved.get('body', 'humanoid')), None)
         if not texture:
+            if identity:
+                instruction = project.SKILL_ROOT/'references'/'chat-outfit.md'
+                context['skeleton'] = dict(height=1000, chin=identity['proportions'][0], joints=identity['joints'])
+                return dict(status='needs_artwork', prompt=instruction.read_text('utf8'),
+                            characterSheet=str(root/identity['sheet']), **context)
             template = 'chat-compact.md' if body == 'compact' else 'chat-sheet.md'
             instruction = project.SKILL_ROOT/'references'/template
             if body == 'humanoid':
@@ -185,7 +208,9 @@ def run(image, video, *, workspace=None, sheet=None, profiles=None, body=None, f
             sides = next((entry for entry in doc['references'] if entry['id'] == saved.get('profiles')
                           and entry.get('references') == [texture['id']] and body == 'humanoid'), None)
         context['profiles'] = str(root/sides['path']) if sides else None
-        if face is None and saved.get('sheet') == texture['id'] and body == saved.get('body') and saved.get('face'):
+        if identity:
+            face, face_source = identity['face'], 'character'
+        elif face is None and saved.get('sheet') == texture['id'] and body == saved.get('body') and saved.get('face'):
             face, face_source = saved['face'], 'saved'
         context.update(face=face, faceSource=face_source)
         if expressions:
@@ -195,6 +220,8 @@ def run(image, video, *, workspace=None, sheet=None, profiles=None, body=None, f
             paint = next((entry for entry in doc['references'] if entry['id'] == saved.get('paint')
                           and entry.get('references') == [texture['id']]), None)
         context['expressions'] = str(root/paint['path']) if paint else None
+        if identity and identity.get('paint'):
+            context['expressions'] = str(root/identity['paint'])
         if (proportion_source is None and saved.get('sheet') == texture['id']
                 and saved.get('body', 'humanoid') == body
                 and (saved.get('proportions') is not None or 'revision' in saved)):
@@ -205,13 +232,15 @@ def run(image, video, *, workspace=None, sheet=None, profiles=None, body=None, f
         context.update(proportions=proportions, proportionsSource=proportion_source)
         prefs = dict(sheet=texture['id'], proportions=proportions, body=body, face=face,
                      paint=paint['id'] if paint else None, profiles=sides['id'] if sides else None)
+        if identity:
+            prefs['identity'] = identity
         if not actor and not selection and not auto and len(tracks) > 1:
             project.write_json(settings, prefs)
             return dict(status='needs_subject_review', **context)
         mapping = json.loads(selection.read_bytes()) if selection else None
         if selection and not isinstance(mapping, dict):
             raise ValueError('Select a performer using a source-frame to observation-index object')
-        receipt = render(root, result, context, actor, auto[1] if auto else mapping)
+        receipt = render(root, result, context, actor, auto[1] if auto else mapping, identity)
         prefs['face'] = receipt['face']
         prefs['proportions'] = receipt['proportions']
         if receipt['proportionsSource'] in ('sheet', 'template'):
@@ -221,7 +250,7 @@ def run(image, video, *, workspace=None, sheet=None, profiles=None, body=None, f
         return receipt
 
 
-def render(root, observations, context, actor, mapping):
+def render(root, observations, context, actor, mapping, identity=None):
     from . import chat_review, face_landmarks, image_model, sheet_model
     from .vrm_reference_motion import build_motion
     from .vrm_fit_motion import fit_motion
@@ -234,16 +263,18 @@ def render(root, observations, context, actor, mapping):
         recipe, model = work/'parts.json', work/'outfit.vrm'
         raw, fitted = work/'dance.vrma', work/'fitted.vrma'
         compact = context['body'] == 'compact'
-        layout = sheet_model.cutouts(context['sheet'], 2 if compact else 4)
+        layout = sheet_model.cutouts(context['sheet'], 2 if compact or identity else 4)
         if context['proportionsSource'] is None:
             from .sheet_proportions import estimate
-            values, source = estimate(context['image'], context['sheet'], layout, compact)
+            values, source = estimate(context['image'], context['sheet'], layout, compact,
+                                      character=identity and identity['proportions'])
             context.update(proportions=values, proportionsSource=source)
         proportions = context['proportions'] or ()
         if compact:
             parts = sheet_model.register_compact(context['sheet'], recipe, *proportions, layout=layout)
         else:
             parts = sheet_model.register(context['sheet'], recipe, layout=layout, profiles=context['profiles'],
+                                         identity=identity, workspace=root,
                                          **dict(zip(('chin','hem','hair'), proportions)))
         if context['face'] is None:
             face = face_landmarks.locate(parts, compact)
