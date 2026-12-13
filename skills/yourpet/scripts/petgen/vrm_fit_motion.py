@@ -2,6 +2,7 @@
 import argparse
 from bisect import bisect_left, bisect_right
 from copy import deepcopy
+from itertools import groupby
 import json
 import math
 from pathlib import Path
@@ -917,6 +918,33 @@ def _contact_envelope(times, measured):
     return result
 
 
+def _paired_reach(times, frames):
+    """Use a single solution through each continuous overlap of the cuffs."""
+    chosen = []
+    restored = 0
+    for overlap, group in groupby(frames, key=lambda f: 'reach' in f):
+        if not overlap:
+            chosen.extend(f['base'] for f in group)
+            continue
+        run = list(group)
+        # Additional authored keys can fall between regular samples. Require
+        # sustained improvement in time, not simply a number of nearby keys.
+        since = None
+        sustained = False
+        for j, frame in enumerate(run, len(chosen)):
+            if frame['order'] > 0:
+                if since is None:
+                    since = times[j]
+                sustained |= times[j]-since >= 2/RATE-1e-6
+            else:
+                since = None
+        use = sustained and all(f['order'] >= 0 for f in run) and sum(f['gain'] for f in run) > 0
+        key = 'reach' if use else 'base'
+        chosen.extend(f[key] for f in run)
+        restored += int(use)
+    return chosen, restored
+
+
 def _front_fit(worker, outfit, action, bindings, motion, clearance):
     script = (SKILL_ROOT / 'assets/audit/front_contact.js').read_text(encoding='utf-8')
     with _review_page(worker) as page:
@@ -944,14 +972,20 @@ def _front_fit(worker, outfit, action, bindings, motion, clearance):
                      for row, margin in zip(distances, allowance, strict=True)]
         page.evaluate('() => reviewPlayer.dispose()')
         prepare()
-        values = []
+        frames = []
         for i in range(0, len(times), AUTHORING_BATCH):
-            values.extend(page.evaluate('q=>frontBatch(q)', dict(times=times[i:i+AUTHORING_BATCH],
+            frames.extend(page.evaluate('q=>frontBatch(q)', dict(times=times[i:i+AUTHORING_BATCH],
                                                              distances=distances[i:i+AUTHORING_BATCH])))
         clock = page.evaluate('() => reviewPlayer.snapshot()')
-        changes = page.evaluate('() => motionFit.stats.changes')
+        chosen, restored = _paired_reach(times, frames)
+        values = [frame['values'] for frame in chosen]
+        changes = {b['bone']: 0 for b in bindings}
+        for frame in chosen:
+            for bone in frame['changed']:
+                changes[bone] += 1
         stats = dict(changes=changes, surfaceSamples=info['samples'], heightMeters=info['height'],
-                     motionExtent=page.evaluate('() => motionExtent()'),
+                     motionExtent=list(map(max, zip(*(f['extent'] for f in chosen)))),
+                     restoredWristSpans=restored,
                      sleeveContactSamples=[sum(row[s] > 0 for row in crossings) for s in (0, 1)],
                      sourceContactSamples=[sum(row[s] > 0 for row in measured) for s in (0, 1)],
                      maxRequestedClearanceMeters=list(map(max, zip(*measured))))

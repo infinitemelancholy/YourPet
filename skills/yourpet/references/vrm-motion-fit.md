@@ -109,6 +109,12 @@ python scripts/pet.py vrm-fit-motion --library pets --revision vrm-REVISION --ou
 
 The report gives the number of sampled contact poses and the requested clearance on each side. Reach limits may leave some intersections. Check the exported frames and the live player for actual visibility, arm continuity and preservation of intended gestures. A raised hand beyond a head or a deliberately folded wrist can need a different pose. Use the volume method for contact from multiple directions.
 
+### Crossed wrists
+
+When two cuffs overlap in the front view, pushing them past the torso can put the wrong hand on top. The fitter compares the projected wrist positions with the pose before contact correction. For a lowered arm reaching across the body, it also tries to recover the original spacing while preserving both arm lengths.
+
+The fitter uses one solution for the entire overlap. It keeps the alternate reach only when the wrist order improves for at least two 60 Hz intervals, no new reversal appears, and the overall spacing error decreases. The report records the number of accepted overlaps in `stats.restoredWristSpans`. Check the result against the video. A correct wrist order alone cannot establish the exact fingertip position.
+
 ### Framing wide movements
 
 The front-contact pass samples the skinned model at each fitted pose, including loose hair, footwear and flared sleeves. The report records `stats.motionExtent` as the horizontal diameter and vertical span around the resting centre, both in units of resting height. The horizontal measurement allows for rotation around the vertical axis.

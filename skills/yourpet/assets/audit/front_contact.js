@@ -22,7 +22,6 @@ clearance => {
   const seen = surfaces.map(()=>new Set())
   const silhouette = new Map()
   const center = player.active.bounds.getCenter(point.clone())
-  let halfWidthSq = 0, halfHeight = 0
   for (const {mesh} of reviewMeshes) {
     if (!mesh.isSkinnedMesh) continue
     const indices = mesh.geometry.attributes.skinIndex, weights = mesh.geometry.attributes.skinWeight
@@ -203,7 +202,7 @@ clearance => {
   // Project each sleeve section out of the chest in torso-local coordinates.
   // Keep room for the lining behind the elbow. Each pass restores both link
   // lengths, so a wide cuff cannot stretch the skeleton to reach a target.
-  function clearSleeve(side, shoulder, joint, end, upperLength, lowerLength, sourceWrist) {
+  function clearSleeve(side, shoulder, joint, end, upperLength, lowerLength, sourceWrist, restore) {
     const {radius, arms: profiles} = clearance
     const radii = profiles[side]
     const inv = axes.copy(chest.matrixWorld).invert()
@@ -218,6 +217,10 @@ clearance => {
     const sameSide = Math.min(1,Math.max(0,goal.x/origin.x))
     const lift = sameSide*Math.min(1,Math.max(0,(goal.y-origin.y-.5*lowerLength)/(.5*upperLength)))
     if (bands) expandSleeve(side, outward)
+    // Recover only the cross-body component of a lowered reach. Keep raised
+    // hands on the existing face-contact path and fade out at the shoulder.
+    const recover = restore ? restore.weight*(1-sameSide)*Math.min(1,Math.max(0,(origin.y-goal.y)/upperLength)) : 0
+    if (recover) goal.copy(restore.target).applyMatrix4(inv)
     const forearm = wrist.clone().sub(elbow).normalize()
     const projectedNormal = v => point.clone().set(-v.y,v.x,0).normalize()
     const upperNormal = projectedNormal(elbow.clone().sub(origin))
@@ -269,6 +272,11 @@ clearance => {
         wrist.addScaledVector(lowerNormal,-.64*lower*headWeight)
         elbow.addScaledVector(lowerNormal,.08*lower*headWeight)
       }
+      // Keep the last eight passes for collision and bone length constraints.
+      if (recover && pass<24) {
+        wrist.x += .22*recover*(goal.x-wrist.x)
+        wrist.y += .37*recover*(goal.y-wrist.y)
+      }
       // A moving elbow can overtake the wrist during contact. Keep the bend
       // on the source side before restoring length to avoid a sudden flip.
       change.subVectors(wrist, elbow)
@@ -287,7 +295,7 @@ clearance => {
   }
   // Solve two rigid links in the plane transported from the source pose.
   // Spend reach on clearance first, reducing the lateral component if needed.
-  function apply(arm, advance, side){
+  function apply(arm, advance, side, restore){
     if (!clearance && advance<1e-6) return
     const [upper,lower,hand]=arm
     const u=position(upper), e=position(lower), w=position(hand)
@@ -307,7 +315,7 @@ clearance => {
     const project=(a*a-b*b+length*length)/(2*length)
     const joint=axis.clone().multiplyScalar(project).addScaledVector(bend.normalize(), Math.sqrt(Math.max(0,a*a-project*project)))
     const end=axis.clone().multiplyScalar(length)
-    if (clearance) clearSleeve(side, u, joint, end, a, b, w)
+    if (clearance) clearSleeve(side, u, joint, end, a, b, w, restore)
     const rotate=(node,x,y)=>{
       const change=node.quaternion.clone().setFromUnitVectors(x.normalize(),y.normalize())
       node.quaternion.copy(rotation(node.parent).invert().multiply(change).multiply(rotation(node)))
@@ -354,8 +362,30 @@ clearance => {
     }
     return clearance
   }
-  const changes = motionFit.stats.changes
-  window.motionExtent = () => [Math.sqrt(halfWidthSq),halfHeight].map(d=>Math.ceil(2000*d/height)/1000)
+  function capture(saved) {
+    arms.forEach(alignHand)
+    let halfWidthSq = 0, halfHeight = 0
+    // Record the sweep of the final skinned pose, relative to the same
+    // stationary centre used for idle. A yaw cannot exceed the XZ radius.
+    vrm.humanoid.update()
+    player.scene.updateMatrixWorld(true)
+    for (const [mesh,j] of silhouette.values()) {
+      const p = mesh.getVertexPosition(j,point).applyMatrix4(mesh.matrixWorld).sub(center)
+      halfWidthSq = Math.max(halfWidthSq,p.x*p.x+p.z*p.z)
+      halfHeight = Math.max(halfHeight,Math.abs(p.y))
+    }
+    const initial = arms.flatMap((chain,side) => chain.map((bone,j) => [bone,saved[side][j]]))
+    const before = new Map(initial)
+    const changed = []
+    const values=motionFit.source.map(entry=>{
+      const q=entry.target.quaternion.clone().normalize()
+      if (q.angleTo(before.get(entry.target))>1e-5) changed.push(entry.bone)
+      q.premultiply(entry.inverseParent).multiply(entry.sourceBasis).normalize()
+      return q.toArray()
+    })
+    const extent = [Math.sqrt(halfWidthSq),halfHeight].map(d=>Math.ceil(2000*d/height)/1000)
+    return {values,changed,extent}
+  }
   window.frontBatch = ({times,distances,checkCrossing}) => times.map((time,i)=>{
     if (time>motionFit.last) player.step(time-motionFit.last)
     motionFit.last=time
@@ -373,9 +403,10 @@ clearance => {
     if (bands) measureContours()
     facing.set(0,0,1).transformDirection(chest.matrixWorld)
     const saved=arms.map(chain=>chain.map(b=>b.quaternion.clone().normalize()))
+    const original = bands && !checkCrossing && arms.map(chain=>position(chain[2]))
     arms.forEach((arm,side)=>apply(arm,distances[i][side],side))
-    arms.forEach(alignHand)
     if (checkCrossing) {
+      arms.forEach(alignHand)
       const offsets = arms.map(crossing)
       if (h.getRawBoneNode('leftMiddleProximal') || h.getRawBoneNode('rightMiddleProximal')) {
         // Finger flexion can move a fingertip behind the cheek after the
@@ -387,25 +418,31 @@ clearance => {
       arms.forEach((chain,side)=>chain.forEach((b,j)=>b.quaternion.copy(saved[side][j])))
       return offsets
     }
-    // Record the sweep of the final skinned pose, relative to the same
-    // stationary centre used for idle. A yaw cannot exceed the XZ radius.
-    vrm.humanoid.update()
-    player.scene.updateMatrixWorld(true)
-    for (const [mesh,j] of silhouette.values()) {
-      const p = mesh.getVertexPosition(j,point).applyMatrix4(mesh.matrixWorld).sub(center)
-      halfWidthSq = Math.max(halfWidthSq,p.x*p.x+p.z*p.z)
-      halfHeight = Math.max(halfHeight,Math.abs(p.y))
+    const frame = {base:capture(saved)}
+    // Pushing both wrists past wide sleeves can reverse them in projection.
+    // Also try a second solve that preserves the source wrist separation.
+    if (original) {
+      const span = () => position(arms[0][2]).sub(position(arms[1][2])).setZ(0)
+      const delta = span()
+      const width = clearance.arms[0].at(-1)+clearance.arms[1].at(-1)
+      const overlap = 1-delta.lengthSq()/(width*width)
+      if (overlap>0) {
+        const source = original[0].clone().sub(original[1]).setZ(0)
+        const error = source.clone().sub(delta).clampLength(0,width).multiplyScalar(overlap)
+        arms.forEach((chain,s)=>chain.forEach((b,j)=>b.quaternion.copy(saved[s][j])))
+        player.scene.updateMatrixWorld(true)
+        arms.forEach((arm,s)=>apply(arm,distances[i][s],s,{
+          weight:overlap,
+          target:original[s].addScaledVector(error,s ? -.85 : .85)
+        }))
+        const adjusted = span()
+        frame.reach = capture(saved)
+        frame.order = Number(source.dot(delta)<0)-Number(source.dot(adjusted)<0)
+        frame.gain = source.distanceTo(delta)-source.distanceTo(adjusted)
+      }
     }
-    const initial = arms.flatMap((chain,side) => chain.map((bone,j) => [bone,saved[side][j]]))
-    const before = new Map(initial)
-    const values=motionFit.source.map(entry=>{
-      const q=entry.target.quaternion.clone().normalize()
-      if (q.angleTo(before.get(entry.target))>1e-5) changes[entry.bone]++
-      q.premultiply(entry.inverseParent).multiply(entry.sourceBasis).normalize()
-      return q.toArray()
-    })
     arms.forEach((chain,side)=>chain.forEach((b,j)=>b.quaternion.copy(saved[side][j])))
-    return values
+    return frame
   })
   return {samples:surfaces.map(cloud=>cloud.length),height}
 }

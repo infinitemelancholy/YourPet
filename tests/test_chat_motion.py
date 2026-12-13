@@ -9,10 +9,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/yourpet/scr
 from petgen.chat import _foreground_track
 from petgen.vrm_dance import _space_steps, _support_track, articulate
 from petgen.vrm_export import frame_count
+from petgen.vrm_fit_motion import _paired_reach
 from petgen.vrm_reference_motion import _arm_support, _direction_coverage, _steady_directions
 
 
 class ChatMotionTest(unittest.TestCase):
+    def test_cuff_contact_keeps_one_solution_across_the_gesture(self):
+        # A few tightly spaced source keys must not produce a wrist jump.
+        times = [0., .003, .007, .02, .04, .06, .08, .10, .12, .14, .16, .18, .20, .22]
+        order = [1, 1, 1, None, 0, 1, 1, 1, 0, None, 1, 1, 1, -1]
+        frames = [dict(base=i) if value is None else
+                  dict(base=i, reach=i+100, gain=.01, order=value) for i, value in enumerate(order)]
+        poses, restored = _paired_reach(times, frames)
+        self.assertEqual(restored, 1)
+        self.assertEqual(poses, [0, 1, 2, 3, 104, 105, 106, 107, 108, 9, 10, 11, 12, 13])
+        # Keep the ordinary fit if the new reach puts the wrists farther apart
+        # than the projected source, even when their order improves.
+        frames[6]['gain'] = -.06
+        self.assertEqual(_paired_reach(times, frames), (list(range(len(times))), 0))
+
     def test_weak_wrist_needs_local_agreement_on_the_selected_actor(self):
         rows = []
         for i in range(30):
