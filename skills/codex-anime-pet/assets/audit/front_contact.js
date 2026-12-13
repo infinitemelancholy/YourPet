@@ -99,8 +99,29 @@ clearance => {
   })
   const stride = normals.length
   const torso = new Float32Array(2*rows*stride)
-  function measureTorso() {
+  // A sleeve can pass the shirt and still cut through the cheek. Include
+  // directions under the chin so a rising cuff can slide along its slope.
+  const headNormals = []
+  for (let k=0; k<=6; k++) {
+    const tilt = k*Math.PI/12
+    const count = Math.round(10*Math.cos(tilt))
+    for (let j=-count; j<=count; j++) {
+      const yaw = j*Math.PI/(2*Math.max(1,count))
+      headNormals.push(point.clone().set(
+        Math.sin(yaw)*Math.cos(tilt), -Math.sin(tilt), Math.cos(yaw)*Math.cos(tilt)))
+    }
+  }
+  const head = new Float32Array(headNormals.length)
+  function measureContours() {
     axes.copy(chest.matrixWorld).invert()
+    head.fill(-Infinity)
+    for (const [mesh,i] of surfaces[1]) {
+      const p = mesh.getVertexPosition(i,point).applyMatrix4(mesh.matrixWorld).applyMatrix4(axes)
+      // Back hair can hang past the waist. Only the forward surface
+      // participates in a reach across the face.
+      if (p.z<=0) continue
+      for (let j=0; j<head.length; j++) head[j] = Math.max(head[j],headNormals[j].dot(p))
+    }
     torso.fill(-Infinity)
     for (const [mesh,i] of surfaces[0]) {
       const p = mesh.getVertexPosition(i,point).applyMatrix4(mesh.matrixWorld).applyMatrix4(axes)
@@ -155,6 +176,21 @@ clearance => {
     }
     return distance
   }
+  function headTravel(probe, direction, radius, outward) {
+    // Let the elbow slide outward at the temple. Across the centre line
+    // keep the wrist in front instead of pushing it to the opposite side.
+    const flank = Math.max(0, Math.min(1,outward*probe.x/(.1*height)))
+    direction.set(outward*flank*2.2, -.05, 1).normalize()
+    let distance = radius*.27
+    for (let j=head.length-1; j>=0; j--) {
+      const n = headNormals[j]
+      const gap = head[j]+radius+size-n.dot(probe)
+      if (gap<=0) return 0
+      const closing = n.dot(direction)
+      if (closing>0) distance = Math.min(distance,gap/closing)
+    }
+    return distance
+  }
   // Project each sleeve section out of the chest in torso-local coordinates.
   // Keep room for the lining behind the elbow. Each pass restores both link
   // lengths, so a wide cuff cannot stretch the skeleton to reach a target.
@@ -168,6 +204,10 @@ clearance => {
     const outward = Math.sign(origin.x)
     if (bands) expandSleeve(side, outward)
     const forearm = wrist.clone().sub(elbow).normalize()
+    const projectedNormal = v => point.clone().set(-v.y,v.x,0).normalize()
+    const upperNormal = projectedNormal(elbow.clone().sub(origin))
+    const lowerNormal = projectedNormal(forearm)
+    let headWeight = 0
     const change = point.clone(), probe = point.clone()
     for (let pass=0; pass<32; pass++) {
       for (let i=0; i<radii.length; i++) {
@@ -185,6 +225,10 @@ clearance => {
           const flank = Math.min(1,Math.max(0,outward*probe.x/radius))
           change.set(outward*flank*flank,0,1+Math.max(0,probe.z/radius)).normalize()
           gap = sleeveTravel(probe,change,outward,bands[side][i].planes)
+          if (gap<=0) {
+            gap = headTravel(probe,change,radii[i],outward)
+            headWeight = Math.max(headWeight,3*gap/radii[i])
+          }
         } else {
           // Separately registered panels reserve space up to the shoulder.
           gap = radius + radii[i] - Math.hypot(probe.x, probe.z)
@@ -195,6 +239,15 @@ clearance => {
         const amount = gap/((1-t)**2 + t**2)
         elbow.addScaledVector(change, (1-t)*amount)
         wrist.addScaledVector(change, t*amount)
+      }
+      // Recover the projected directions of both links in proportion to
+      // contact. Leave the final four passes for clearance and link lengths.
+      if (headWeight && pass<28) {
+        const upper = change.subVectors(elbow,origin).dot(upperNormal)
+        elbow.addScaledVector(upperNormal,-.24*upper*headWeight)
+        const lower = change.subVectors(wrist,elbow).dot(lowerNormal)
+        wrist.addScaledVector(lowerNormal,-.64*lower*headWeight)
+        elbow.addScaledVector(lowerNormal,.08*lower*headWeight)
       }
       // A moving elbow can overtake the wrist during contact. Keep the bend
       // on the source side before restoring length to avoid a sudden flip.
@@ -296,7 +349,7 @@ clearance => {
       arms.forEach((chain,i)=>chain[2].quaternion.copy(saved[i]))
       return probes
     }
-    if (bands) measureTorso()
+    if (bands) measureContours()
     facing.set(0,0,1).transformDirection(chest.matrixWorld)
     const saved=arms.map(chain=>chain.map(b=>b.quaternion.clone().normalize()))
     arms.forEach((arm,side)=>apply(arm,distances[i][side],side))

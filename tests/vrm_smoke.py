@@ -1,5 +1,6 @@
 """Exercise the public image, motion, library and WebM CLI with generated test data."""
 import json
+from copy import deepcopy
 from pathlib import Path
 import subprocess
 import sys
@@ -137,9 +138,10 @@ def check_foot_contact(base):
 
 
 def check_sleeve_fit(root, recipe, frames):
-    """A downward reach across a jacket must keep its wrist and both bone lengths."""
+    """Reach across a jacket and then raise the cuff in front of the cheek."""
     from petgen.vrm_part_review import OPEN_PLAYER, _review_page
 
+    recipe['parts'][0]['thickness'] = .24
     recipe['parts'][1].update(sleeveClearance=True, thickness=.19, surface='cutout',
                               crop=[49, 44, 79, 85], placement=[49, 44, 30, 41])
     parts, model = root/'coat.json', root/'coat.vrm'
@@ -149,6 +151,13 @@ def check_sleeve_fit(root, recipe, frames):
         points = {joint['name']:joint for joint in row['observations'][0]['joints']}
         points['left_elbow'].update(x=80, y=69)
         points['left_wrist'].update(x=x, y=72)
+    for elbow, wrist in [((94, 53), (95, 39)), ((78, 37), (64, 38)), ((78, 37), (64, 38))]:
+        row = deepcopy(frames[-1])
+        row.update(sourceFrameId=str(len(frames)), index=len(frames), ptsMs=row['ptsMs']+row['durationMs'])
+        points = {joint['name']:joint for joint in row['observations'][0]['joints']}
+        points['left_elbow'].update(x=elbow[0], y=elbow[1])
+        points['left_wrist'].update(x=wrist[0], y=wrist[1])
+        frames.append(row)
     observations, clip = root/'reach.json', root/'reach.vrma'
     observations.write_text(json.dumps(dict(schema='petgen-motion-reference-v1', frames=frames)))
     pet('vrm-reference-motion', '--observations', observations, '--model', model, '--output', clip)
@@ -163,8 +172,22 @@ def check_sleeve_fit(root, recipe, frames):
         page.evaluate(OPEN_PLAYER, 'test')
         page.evaluate((CLI.parents[1]/'assets/audit/hand_visibility.js').read_text('utf-8'))
         samples = page.evaluate('times=>reviewHands({action:"reach", start:0, times})',
-                                [i/30 for i in range(31)])
+                                [i/30 for i in range(48)])
         assert all(row[0] > 0 and not row[9][0] and row[5] < 1e-5 for row in samples), samples
+        # The palm alone can clear the head while the cuff is still inside it.
+        # Compare midpoint depth with the head's front plane in fixture pixels.
+        depth = page.evaluate("""() => {
+          const rig = reviewPlayer.active.vrm.humanoid
+          const position = name => {
+            const node = rig.getRawBoneNode(name)
+            return node.getWorldPosition(node.position.clone())
+          }
+          const wrist = position('leftHand'), elbow = position('leftLowerArm')
+          if (wrist.y <= position('leftUpperArm').y) throw Error('Missing raised hand')
+          return ((wrist.z+elbow.z)/2-position('head').z)/wrist.distanceTo(elbow)
+        }""")
+        forearm = recipe['joints']['leftHand'][0] - recipe['joints']['leftLowerArm'][0]
+        assert depth * forearm > recipe['imageSize'][1] * recipe['parts'][0]['thickness']/2
 
 
 def run(root):
