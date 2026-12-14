@@ -194,6 +194,9 @@ class ChatArtworkTest(unittest.TestCase):
                     offset = (x-cx)/28.
                     eye = offset**2+((y-74)/19.)**2<1.
                     head[eye,:3] = (44,25,44)
+                    # A bright lower reflection separates the last line of ink.
+                    head[93:97,cx-6:cx+7,:3] = (255,251,249)
+                    head[97:99,cx-6:cx+7,:3] = (56,30,33)
                     head[33:37,cx-17:cx+17,:3] = (36,28,51)
                     fold = (abs(y-(50+9.*offset**2))<1.3) & (abs(offset)<.73)
                     head[fold,:3] = np.array(skin)-55
@@ -201,6 +204,7 @@ class ChatArtworkTest(unittest.TestCase):
                 for cx in (70,154):
                     self.assertGreater(field[50,cx,3],230)
                     self.assertGreater(field[74,cx,3],230)
+                    self.assertGreater(field[98,cx,3],230)
                     np.testing.assert_allclose(field[50,cx,:3],skin,atol=5)
                     self.assertEqual(field[35,cx,3],0)
                 self.assertEqual(field[66,112,3],0)

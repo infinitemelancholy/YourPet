@@ -61,7 +61,7 @@ vec3 petExpression(vec3 base, vec2 tex) {
   if (length(p)<1.68) {
     // Small saccades stay within the iris. Keep the existing catchlights.
     float iris = 1.-smoothstep(.28,.76,length(p));
-    vec2 local = (pos-eye)*(1.-surprise*.115*iris)-petGaze*iris*petRadii.xy;
+    vec2 local = (pos-eye)*(1.-surprise*.025*iris)-petGaze*iris*petRadii.xy;
     base = mix(base, texture2D(map, (eye+local)/size).rgb, iris);
     float xx = min(1.,p.x*p.x);
     // The left half is skin reconstructed around the socket. Its alpha
@@ -81,40 +81,42 @@ vec3 petExpression(vec3 base, vec2 tex) {
     float joyLine = smoothstep(.14,.91,smile);
     // A resting lid settles towards the lower rim. When the cheeks
     // rise, the two lids meet in an arch following the upper rim.
-    float resting = .28-.54*xx-.082*outer;
-    float laughing = -.245+.74*xx-.074*outer;
-    float lineWidth = .085+.12*weight;
+    float resting = .64-.46*xx-.055*outer;
+    float laughing = .015+.58*xx-.076*outer;
+    float lineWidth = .041+.065*weight;
     if (petAuthored) {
       vec3 relax = first ? petStyles[0] : petStyles[1];
       vec3 laugh = first ? petStyles[2] : petStyles[3];
       // A fringe or a flat stroke in a portrait can hide the curvature.
       // Retain the signed arc of the measured socket in that case.
-      resting = mix(resting, .28+min(relax.x,-.38)*xx+relax.y*outer, .42);
-      laughing = mix(laughing, -.245+max(laugh.x,.58)*xx+laugh.y*outer, .42);
+      resting = mix(resting, .64+min(relax.x,-.34)*xx+relax.y*outer, .42);
+      laughing = mix(laughing, .015+max(laugh.x,.50)*xx+laugh.y*outer, .42);
       lineWidth = mix(lineWidth,mix(relax.z,laugh.z,joyLine),.31);
     }
     float arc = mix(resting,laughing,joyLine);
-    float rim = mix(bottom-.76,upper+.72,joyLine);
-    float meeting = arc + .28*clamp(rim-arc,-.32,.32);
-    float lid = mix(mix(-.96+1.14*xx,upper,.30),meeting,shut);
-    float lower = mix(mix(1.02-1.28*xx,bottom,.24)-.18*max(0.,squint),meeting,shut*shut);
+    float rim = mix(bottom-.52,upper+.89,joyLine);
+    float meeting = arc + .34*clamp(rim-arc,-.36,.36);
+    // Close the remaining slit once it is narrower than the lash.
+    float closure = mix(shut,1.,smoothstep(.69,.97,shut));
+    float lid = mix(mix(-.89+.92*xx,upper,.47),meeting,closure);
+    float lower = mix(mix(1.24-.88*xx,bottom,.47)-.18*max(0.,squint),meeting,closure*closure);
     float span = max(0.,.80-xx);
-    lid -= .145*span*sin(shut*3.14159);
-    lower -= .12*span*sin(shut*3.14159);
+    lid -= .175*span*sin(closure*3.14159);
+    lower += .09*span*sin(closure*3.14159);
     float corner = smoothstep(.78,.97,abs(p.x))*smoothstep(.07,.53,shut);
-    float covered = max(max(softEdge(p.y-lid,aa),softEdge(lower-p.y,aa)),smoothstep(.90,.998,shut));
-    float taper = 1.-smoothstep(.53,1.01,abs(p.x));
+    float covered = max(max(softEdge(p.y-lid,aa),softEdge(lower-p.y,aa)),smoothstep(.91,.993,closure));
+    float taper = 1.-smoothstep(.50,1.00,abs(p.x-.08*sign(eye.x-petMouth.x)));
     // Soft shadow below the brow and along the moving edge of the lid.
     float fold = exp(-10.*pow(abs(p.y-lid+.19),2.))*taper;
     float cheek = smoothstep(.08,.87,p.y);
     vec3 shade = socket.rgb*(1.-vec3(.06,.18,.19)*fold-.025*smoothstep(.12,.90,-p.y));
     shade = mix(shade,vec3(1.,.28,.24),(.047+.085*smile)*cheek);
-    float width = (lineWidth+.047*outer)*sqrt(taper);
+    float width = (lineWidth+.036*outer)*sqrt(taper);
     float line = softEdge(abs(p.y-lid)-width,aa)*taper;
     if (!petCompact) {
-      float sweep = mix(.55,1.38,joyLine);
-      float wing = softEdge(abs(p.y-lid+sweep*(outer-.56))-.075,aa)*softEdge(abs(outer-.69)-.14,aa);
-      float tip = softEdge(abs(p.y-lid+(sweep+.24)*(outer-.69))-.057,aa)*softEdge(abs(outer-.80)-.12,aa);
+      float sweep = mix(.54,1.1,joyLine);
+      float wing = softEdge(abs(p.y-lid+sweep*(outer-.54))-.043,aa)*softEdge(abs(outer-.68)-.13,aa);
+      float tip = softEdge(abs(p.y-lid+(sweep+.25)*(outer-.68))-.033,aa)*softEdge(abs(outer-.78)-.11,aa);
       line = max(line,max(wing,tip)*(1.-smoothstep(.72,.95,outer)));
     }
     float close = smoothstep(.0,.18,shut);
@@ -127,18 +129,20 @@ vec3 petExpression(vec3 base, vec2 tex) {
   float mood = max(max(max(smile,surprise),joy),max(max(petTension.x,petTension.w),length(petCorners)));
   if (mood>.001 && length(m)<max(1.65,petRadii.z/petRadii.x+.36)) {
     float rest = petRadii.z/petRadii.x;
-    float halfWidth = mix(min(.68,rest),max(.58,min(.83,rest*.95)),smile);
-    halfWidth = max(halfWidth, .46*joy);
-    halfWidth += .24*petTension.y;
+    // Use the painted lip span for both axes. The jaw already moves the
+    // chin in the mesh, so a rounded vowel needs no second vertical stretch.
+    float radius = clamp(rest,.24,.68);
     float roundLip = max(petTension.w, surprise);
-    halfWidth = mix(halfWidth, max(.21,rest*.28), roundLip);
+    float halfWidth = radius*(1.+.18*smile+.33*petTension.y);
+    halfWidth = mix(halfWidth, max(.19,radius*.54), roundLip);
     float x = m.x / halfWidth;
     float curve = max(0.,1.-x*x);
     float corner = mix(petCorners.x,petCorners.y,smoothstep(-.56,.56,x));
-    float gap = (.67*joy+.27*surprise)*(1.-.67*petTension.z);
-    float lip = mix((curve-.68)*.22*corner, .025, roundLip);
-    float mid = lip+gap*.22*curve*(1.-surprise);
-    float thickness = .046+gap*.52*mix(pow(curve,.65),sqrt(curve),roundLip);
+    float opening = max(joy,.46*surprise)*(1.-.67*petTension.z);
+    float gap = min(radius*.92,halfWidth*1.5)*opening;
+    float lip = mix((curve-.68)*.125*corner, .016, roundLip);
+    float mid = lip+gap*.12*curve*(1.-roundLip);
+    float thickness = .023+gap*.5*mix(pow(curve,.71),sqrt(curve),roundLip);
     float edge = max(abs(m.y-mid)-thickness,abs(m.x)-halfWidth);
     vec3 mouthSkin = skin;
     float sourceLip = -.13*min(1.,pow(abs(m.x)/rest,2.));
@@ -155,8 +159,9 @@ vec3 petExpression(vec3 base, vec2 tex) {
       mouthSkin = texture2D(map,vec2(pos.x,petMouth.y+.26*petRadii.y)/size).rgb;
     }
     vec3 colour = mix(base,mouthSkin,clean);
-    vec3 interior = mix(vec3(.22,.026,.043),vec3(.98,.26,.27),
-                       softEdge(length((m-vec2(.0,mid+gap*.65))*vec2(.69,1.))-gap*.44,aa));
+    float v = (m.y-mid)/max(gap,.05);
+    float tongue = smoothstep(-.10,.14,v-.22*x*x);
+    vec3 interior = mix(vec3(.37,.064,.082),vec3(.91,.24,.26),tongue);
     if (petAuthored) {
       // Transfer pigment from the two open mouths. Their pixel locations
       // can differ from the rig, so keep the continuous fitted lip contour.
@@ -168,9 +173,10 @@ vec3 petExpression(vec3 base, vec2 tex) {
     }
     float teeth = smoothstep(.18,.66,petTension.x)*smoothstep(.07,.19,gap);
     interior = mix(interior,vec3(1.,.89,.82),teeth*softEdge(m.y-mid-.016,aa));
-    vec3 lips = mix(ink,interior,softEdge(edge+.075,aa)*smoothstep(.09,.36,gap));
-    colour = mix(colour,lips,softEdge(edge,aa*.76));
-    base = mix(base,colour,smoothstep(.0,.29,mood));
+    vec3 outline = mix(ink,vec3(.23,.062,.056),.64);
+    vec3 lips = mix(outline,interior,softEdge(edge+.036,aa*.72)*smoothstep(.025,.16,gap));
+    colour = mix(colour,lips,softEdge(edge,aa*.67));
+    base = mix(base,colour,smoothstep(.01,.24,mood));
   }
   return base;
 }

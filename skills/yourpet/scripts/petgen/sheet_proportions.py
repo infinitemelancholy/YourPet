@@ -119,9 +119,10 @@ def _standing(image):
     if not (.07 < source_chin < .47 and source_chin+.15 < hip < .73
             and hip < min(ankles) and .78 < max(ankles) < 1.04):
         return None
-    # Keep the crown-to-chin fraction of a stylized reference. Reserve the
-    # chibi minimum for longer figures, before scaling the clothes and hair.
-    return dict(points=pose, chin=max(source_chin, .30), hip=hip, ankles=ankles, original=source_chin)
+    # Keep the measured head on figures up to four heads tall. Transition
+    # continuously to chibi proportions for a six-head or taller subject.
+    chin = max(source_chin, np.interp(source_chin, [1/6, 1/4], [.30, .25]))
+    return dict(points=pose, chin=chin, hip=hip, ankles=ankles, original=source_chin)
 
 
 def standing_reference(reference, garment=None):

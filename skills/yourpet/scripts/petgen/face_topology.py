@@ -125,7 +125,10 @@ def eyelids(tile, landmarks):
         shade = (paint + .005*skin)/(weight[:, :, None]+.005)
         white = (patch.min(axis=2)>204) & (patch.max(axis=2)-patch.min(axis=2)<22.)
         reach = binary_dilation(eye,iterations=max(3,round(.25*h)))
-        extend = (white | ((y>.65)&(dist>42.) & (abs(x)<.41) & (y<1.11))) & reach & (x>-.92) & (y>-.25) & (y<1.36)
+        # Lower ink can be separated from the iris by a bright reflection.
+        # Follow it inside the socket without extending into the side locks.
+        lower = (y>.65) & (abs(x)<.58) & (patch.mean(axis=2)<.84*skin.mean())
+        extend = (white | lower) & reach & (x>-.92) & (y>-.25) & (y<1.40)
         eye |= extend & ~foreground
         edge = gaussian_filter(binary_dilation(eye,iterations=2).astype(float), max(.65,.028*h))
         edge = gaussian_filter(np.where(foreground & ~eye,0.,edge), .49)

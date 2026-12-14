@@ -10,6 +10,17 @@ from .project_lock import project_write_lock
 from .windows_paths import native, plain
 
 
+def _head_fit(standing, chin, source=None):
+    """Report both ratios in crown-to-sole units, including explicit rig choices."""
+    measured = round(float(standing['original']), 5) if standing else None
+    if not source:
+        if measured is None:
+            source = 'template'
+        else:
+            source = 'reference' if round(measured, 3) == chin else 'stylized'
+    return dict(measured=measured, applied=chin, source=source)
+
+
 def _foreground_track(frames):
     """Follow one uninterrupted, central full-body subject past edge detections."""
     if len({row['shotId'] for row in frames}) != 1:
@@ -237,6 +248,7 @@ def run(image, video, *, back=None, side=None, outer=None, region=None, workspac
             if identity:
                 instruction = project.SKILL_ROOT/'references'/'chat-outfit.md'
                 context['profilePrompt'] = (instruction.parent/'chat-outfit-profiles.md').read_text('utf8')
+                context['headFit'] = _head_fit(None, identity['proportions'][0], 'wardrobe')
                 context['skeleton'] = dict(height=1000, chin=identity['proportions'][0], joints=identity['joints'])
                 return dict(status='needs_artwork', prompt=instruction.read_text('utf8'),
                             characterSheet=str(root/identity['sheet']), **context)
@@ -244,6 +256,7 @@ def run(image, video, *, back=None, side=None, outer=None, region=None, workspac
             instruction = project.SKILL_ROOT/'references'/template
             if body == 'humanoid':
                 if rig:
+                    context['headFit'] = _head_fit(None, rig['chin'], 'sharedRig')
                     context['skeleton'] = dict(height=1000, chin=rig['chin'], joints=rig['joints'])
                 else:
                     from .sheet_proportions import standing_reference
@@ -252,6 +265,7 @@ def run(image, video, *, back=None, side=None, outer=None, region=None, workspac
                     chin = round(float(standing['chin']), 3) if standing else .34
                     if proportions:
                         chin = proportions[0]
+                    context['headFit'] = _head_fit(standing, chin, proportion_source)
                     context['skeleton'] = dict(height=1000, chin=chin, joints=humanoid_skeleton(chin, standing))
                 context['profilePrompt'] = (instruction.parent/'chat-profiles.md').read_text('utf8')
             prompt = instruction.read_text('utf8')
@@ -327,7 +341,8 @@ def render(root, observations, context, actor, mapping, identity=None, rig=None)
         compact = context['body'] == 'compact'
         layout = sheet_model.cutouts(context['sheet'], 2 if compact or identity else 4)
         standing = None
-        if context['proportionsSource'] is None:
+        fit_source = context['proportionsSource']
+        if fit_source is None:
             from .sheet_proportions import estimate
             values, source, standing = estimate(context['image'], context['sheet'], layout, compact,
                                                 character=identity and identity['proportions'], lined='outer' in context['views'])
@@ -343,6 +358,11 @@ def render(root, observations, context, actor, mapping, identity=None, rig=None)
         if compact:
             parts = sheet_model.register_compact(context['sheet'], recipe, *proportions, layout=layout)
         else:
+            if identity:
+                fit_source = 'wardrobe'
+            elif rig:
+                fit_source = 'sharedRig'
+            context['headFit'] = _head_fit(standing, proportions[0] if proportions else .34, fit_source)
             sections = None
             if not identity and 'side' in context['views']:
                 from .sheet_proportions import view_sections
