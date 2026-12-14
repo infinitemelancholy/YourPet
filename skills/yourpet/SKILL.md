@@ -39,6 +39,8 @@ For another outfit on a reviewed humanoid, pass the original rendered workspace 
 
 This route retains the original headwear and hair. For a change to the head itself use the full character artwork path and review identity across looks. Never combine clothing references from unrelated characters without the user's direction.
 
+For changes that also affect the hair or headwear, start a new workspace with `--rig-of` and the original rendered workspace. Prepare all eight pieces, including the face, with the original character as the identity reference. Use four profile pieces and register any new expressions on this face. Check `rigRevision`, the matching joint positions, the chin at both profiles and continuity of the eyes, mouth and hands through a turn.
+
 ## VRM import, preview and activation
 
 For a rigged VRM 1.0 model and a VRMA clip, run `python scripts/pet.py vrm-setup` once in the installed skill to build the player and offline motion fitter. Run `vrm-build` for a versioned local library. Pass its revision to `vrm-preview`, `vrm-window` (standalone Windows x64), or `vrm-export`. For the selected Codex pet, use `vrm-activate` and `vrm-native`. Read the library’s `host-status.json` for the loaded revision, outfit and model digest. Leave the host’s native chat, voice and activity controls intact. Use `vrm-rollback` to restore the previous revision. Apply new artwork on the existing UV layout with `vrm-retexture` before rebuilding a release. These commands can be run by any local shell-capable agent.

@@ -68,7 +68,9 @@ $request = python $pet from-chat @change --outfit-of $result.workspace | Convert
 $winter = python $pet from-chat @change --sheet 'coat-pieces.png' --profiles 'coat-profile.png' | ConvertFrom-Json
 ```
 
-Give each outfit a separate workspace. Use the original portrait for a text-described costume. To adjust the hem, change the middle value of the original three `--proportions` numbers. Check the cuffs, shoulders and moving skirt. A different hairstyle or headpiece needs its own artwork.
+Give each outfit a separate workspace. Use the original portrait for a text-described costume. To adjust the hem, change the middle value of the original three `--proportions` numbers. Check the cuffs, shoulders and moving skirt.
+
+For a different hairstyle or headpiece, use `--rig-of $result.workspace` with a complete eight-piece sheet and four profiles. The workspace copies the skeleton and hand shapes. It fits fresh artwork to the same chin, wrists, hips and feet. Check the new facial landmarks and expressions. The result identifies the source in `rigRevision`.
 
 ## Import a VRM
 

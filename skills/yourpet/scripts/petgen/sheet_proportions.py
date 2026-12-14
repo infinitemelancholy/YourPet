@@ -109,25 +109,25 @@ def _standing(image):
     people = DWPoseOpenCV().infer(query, allow_full_frame_inference=True)['observations']
     if len(people) != 1:
         return None
-    pose = {p['name']: (p['y']-pad)/h for p in people[0]['joints'] if p['score'] >= .30}
+    pose = {p['name']: np.array([p['x']-pad, p['y']-pad])/h
+            for p in people[0]['joints'] if p['score'] >= .30}
     if not {'face_8', 'left_hip', 'right_hip', 'left_ankle', 'right_ankle'} <= pose.keys():
         return None
-    source_chin = pose['face_8']
-    hip = .5*(pose['left_hip']+pose['right_hip'])
-    ankles = pose['left_ankle'], pose['right_ankle']
+    source_chin = pose['face_8'][1]
+    hip = .5*(pose['left_hip'][1]+pose['right_hip'][1])
+    ankles = pose['left_ankle'][1], pose['right_ankle'][1]
     if not (.07 < source_chin < .47 and source_chin+.15 < hip < .73
             and hip < min(ankles) and .78 < max(ankles) < 1.04):
         return None
-    # The default chibi figure is at most three heads tall. Keep larger
-    # illustrated heads and scale the garment and hair with the body.
-    return max(source_chin, 1/3), hip, ankles, source_chin
+    # Keep the crown-to-chin fraction of a stylized reference. Reserve the
+    # chibi minimum for longer figures, before scaling the clothes and hair.
+    return dict(points=pose, chin=max(source_chin, .30), hip=hip, ankles=ankles, original=source_chin)
 
 
-def initial_chin(reference):
-    """Resolve the rest pose before asking Codex for clothing or limb art."""
-    figure = _figure(reference, None)
-    body = _standing(figure[0]) if figure is not None else None
-    return round(body[0], 3) if body else .34
+def standing_reference(reference, garment=None):
+    """Resolve a standing pose from the selected character, before binding its parts."""
+    figure = _figure(reference, garment)
+    return figure, _standing(figure[0]) if figure is not None else None
 
 
 def view_sections(views, chin):
@@ -152,12 +152,9 @@ def view_sections(views, chin):
                 width=profiles['back'].round(5).tolist(), depth=profiles['side'].round(5).tolist())
 
 
-def _humanoid(image, solid, outfit):
-    body = _standing(image)
-    if body is None:
-        return None
+def _humanoid(image, solid, outfit, standing):
     h = len(image)
-    chin, hip, ankles, source_chin = body
+    chin, hip, ankles, source_chin = (standing[k] for k in ('chin','hip','ankles','original'))
     outfit = _width(outfit)
     if _band(outfit, .74, .9) > 1.15*_band(outfit, .15, .30):
         # A flared lower panel ends where the silhouette narrows to the legs.
@@ -225,26 +222,27 @@ def estimate(reference, sheet, layout, compact, character=None):
     """Measure a standing reference. A portrait still supplies hair via the cutouts."""
     mask, boxes = layout
     pieces = [mask[y:end, x:right] for x, y, right, end in boxes]
+    standing = None
     if compact:
         figure = _figure(reference, None)
         values = _compact(figure[1], pieces) if figure is not None else None
         if values is None:
-            return [.36, .82, .28], 'template'
+            return [.36, .82, .28], 'template', None
         source = 'reference'
     else:
         with Image.open(sheet) as atlas:
             pixels = np.asarray(atlas.convert('RGB'))
         tiles = [pixels[y:end, x:right] for x, y, right, end in boxes]
         garment = 0 if character else 2
-        figure = _figure(reference, (tiles[garment], pieces[garment]))
-        body = _humanoid(*figure, pieces[garment]) if figure is not None else None
+        figure, standing = standing_reference(reference, (tiles[garment], pieces[garment]))
+        body = _humanoid(*figure, pieces[garment], standing) if standing else None
         if character:
             chin, hem, hair = character
             if body:
                 fitted, end, _ = body
                 hem = chin + (end-fitted)*(1-chin)/(1-fitted)
-            return [chin, round(hem, 3), hair], 'reference' if body else 'sheet'
-        chin, hem, original = body or (.34, .76, None)
+            return [chin, round(hem, 3), hair], 'reference' if body else 'sheet', None
+        chin, hem, original = body or (standing['chin'] if standing else .34, .76, None)
         tip = None
         if body:
             colours = [tile[part] for tile, part in zip(tiles, pieces)]
@@ -253,4 +251,4 @@ def estimate(reference, sheet, layout, compact, character=None):
                 tip = chin + (end-original)*(1-chin)/(1-original)
         values = (chin, hem, _hair(chin, pieces, tip))
         source = 'reference' if body else 'sheet'
-    return [round(float(x), 3) for x in values], source
+    return [round(float(x), 3) for x in values], source, standing

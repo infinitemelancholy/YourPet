@@ -6,6 +6,7 @@ from PIL import Image
 from scipy.ndimage import find_objects, label
 
 from .project import write_json
+from .sheet_rig import humanoid_skeleton
 
 
 def cutouts(sheet, top_count=4, bottom_count=4, *, optional_head=False):
@@ -38,31 +39,8 @@ def cutouts(sheet, top_count=4, bottom_count=4, *, optional_head=False):
     return mask, ordered
 
 
-def humanoid_skeleton(chin, half=90., socket_depth=0.):
-    """Neutral joint centres on a 1000-unit, head-to-sole vertical axis."""
-    center = 500.
-    top = 1000*chin-17.
-    shoulder = top+42.
-    hip = shoulder+(1000.-shoulder)*.365
-    knee = (hip+920.)/2
-    reach = min(270., (hip-shoulder)*1.16)
-    joints = dict(hips=[center, hip], chest=[center, shoulder+55], neck=[center, top+12],
-                  upperChest=[center, shoulder+10], head=[center, top-28])
-    for side,sign in (('right',-1),('left',1)):
-        leg = center + sign*max(34.,half*.43)
-        arm = center + sign*(half-8)
-        joints[side+'UpperLeg'] = [leg,hip]
-        joints[side+'LowerLeg'] = [leg,knee]
-        joints[side+'Foot'] = [leg,925.]
-        joints[side+'Toes'] = [leg,976.,38.]
-        joints[side+'UpperArm'] = [arm,shoulder,socket_depth]
-        joints[side+'LowerArm'] = [arm,shoulder+reach*.49,socket_depth]
-        joints[side+'Hand'] = [arm,shoulder+reach,socket_depth]
-    return joints
-
-
-def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None, profiles=None,
-             identity=None, workspace=None, sections=None):
+def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None, profiles=None, standing=None,
+             identity=None, workspace=None, sections=None, rig=None):
     """Use normalized top-to-sole landmarks, independent of the sheet's cell sizes."""
     if not (.21 <= chin <= .47 and chin + .16 <= hem <= .99 and .15 <= hair <= 1.):
         raise ValueError('Check the normalized chin, garment hem and hair-tip landmarks')
@@ -88,18 +66,28 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None, profile
     def span(box):
         return box[3]-box[1]
 
-    guide = identity['joints'] if identity else humanoid_skeleton(chin)
-    center,hip = guide['hips']
-    top = guide['neck'][1]-12.
-    shoulder = guide['leftUpperArm'][1]
-    reach = guide['leftHand'][1]-shoulder
+    fixed = identity or rig
+    joints = fixed['joints'] if fixed else humanoid_skeleton(chin, standing)
+    center,hip = joints['hips'][:2]
+    top = joints['neck'][1]-12.
+    shoulder = joints['leftUpperArm'][1]
+    reach = joints['leftHand'][1]-shoulder
+    half = joints['leftUpperArm'][0]-center+8.
+    socket_depth = joints['leftUpperArm'][2]
     bust_x, bust = section(front, .22)
+    # For a portrait there are no observed shoulders. Allow a flared skirt
+    # to set arm clearance on the template. A one-sided tail cannot do so.
+    cuff = shoulder+.85*reach
+    if standing is None and not fixed and cuff < hem*1000:
+        mid, width = section(front, (cuff-top)/(hem*1000-top))
+        flare = (width/2-abs(mid-bust_x))*2*half/bust
+        socket_depth += np.clip(.25*(flare-(half-8+.31*(cuff-shoulder))), 0., .04*reach)
+        for side in ('right', 'left'):
+            for bone in ('UpperArm', 'LowerArm', 'Hand'):
+                joints[side+bone][2] = socket_depth
     if identity:
         from .wardrobe import shared_parts
         shared = shared_parts(workspace, identity)
-        joints = guide
-        half = joints['leftUpperArm'][0] - center + 8
-        socket_depth = joints['leftUpperArm'][2]
     else:
         head, locks = boxes[:2]
         # Hair tips beside the face may extend below the centre of the chin.
@@ -107,20 +95,7 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None, profile
         patch = mask[head[1]:head[3], head[0]:head[2]]
         chin_px = np.flatnonzero(patch[:, int(head_x)])[-1] + 1
         scale = 1000 * chin / chin_px
-        face = np.clip(face_width*scale, 255., 405.)
-        half = np.clip((hem*1000-top)*bust/span(front)/2, 74., face*.34)
-        # A flared garment can reach past the hanging forearm. Measure its
-        # smaller side so a tail on one side does not push both arms forward.
-        socket_depth = min(.08*reach, .3*half)
-        cuff_height = .85*reach
-        if shoulder+cuff_height < hem*1000:
-            mid, width = section(front, (shoulder+cuff_height-top)/(hem*1000-top))
-            flare = (width/2-abs(mid-bust_x))*2*half/bust
-            overhang = flare - (half-8 + .31*cuff_height)
-            # Shift the painted layer and all three joints together. Limit
-            # the depth to keep the arm beside the skirt in profile.
-            socket_depth += np.clip(.25*overhang, 0., .04*reach)
-        joints = humanoid_skeleton(chin, half, socket_depth)
+        face = np.clip(face_width*scale, .78*1000*chin, min(405., 1.07*1000*chin))
     foot_x = joints['leftFoot'][0]-center
     parts = []
 
@@ -182,12 +157,16 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None, profile
         sleeve = solid(side+'Arm', [x0,y0,x1,y0+cutoff], arm[:2], x-start*sx, shoulder-17, arm_w,
                        arm_h*cutoff/len(tile), socket_depth, half*.72,
                        profile=[[0,0,1],[.79,0,.86],[1,0,.58]])
+        # The drawing can be inclined differently in each outfit. Fit it
+        # between the two sockets, without moving either joint.
+        sleeve['wristShift'] = joints[arm[2]][0] - wrist
         if identity:
-            sleeve['wristShift'] = joints[arm[2]][0] - wrist
             parts.append(shared[side+'Palm'])
             continue
-        joints[arm[1]][0] = (x+wrist)/2
-        joints[arm[2]][0] = wrist
+        if rig:
+            parts.append(dict(id=side+'Palm', bones=arm[1:], surface='hand', png=str(sheet),
+                              handForm=rig['hands'][side+'Palm']))
+            continue
         length = np.clip(arm_h*(1.-at), .204*reach, .31*reach)
         width = np.clip(sx*np.percentile(opaque[cutoff:].sum(axis=1), 75), .57*length, .79*length)
         base = np.array(joints[arm[2]])
@@ -201,6 +180,8 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None, profile
     solid('outfit', front, ['hips','spine','chest','upperChest'], center-bust_x*sx, top,
           sx*(front[2]-front[0]), hem*1000-top, 0., half*2.08, back=rear,
           profile=[[0,0,.91],[.27,0,.83],[.65,0,1.02],[1,0,1.42]], sleeveClearance=True)
+    skin = np.mean([p['handForm']['skin'] for p in parts if 'handForm' in p], axis=0)
+    parts.append(dict(id='neck', surface='neck', bones=['upperChest','neck','head'], skin=skin.tolist()))
     if identity:
         parts.extend(p for name, p in shared.items() if name in ('head', 'hair'))
         recipe = dict(front=shared['head']['png'], imageSize=identity['imageSize'], heightPixels=1000,
@@ -247,17 +228,16 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None, profile
                 break
         rear_head = [*locks[:3], y+cap]
     sx = face/face_width
-    depth = face*(.76 if long_hair else .85)
-    measured = face*sections['headRatio'] if sections else depth
-    if long_hair:
-        # A second solid covers the back of the skull. The observed span
-        # includes that hair as well as the cranium.
-        measured = depth+.56*(measured-depth)
-    # Grow the cranium behind the eyes. Preserve the original reach to the face.
-    skull = solid('head', head, ['head'], center-head_x*sx, 0., (head[2]-head[0])*sx, head_height,
-                  18.+.5*(depth-measured), measured, back=rear_head)
+    # A back drawing may include a hood or loose locks. Limit their effect
+    # on the skull with the distance from the base of the crest to the jaw.
+    crown_height = 1000*chin-offset
+    depth = max(.5*(face+crown_height), .96*face, .92*1000*chin)
+    measured = depth
     if sections:
-        skull['fitSections'] = True
+        measured = np.clip(face*sections['headRatio'], .91*depth, 1.10*depth)
+    skull = solid('head', head, ['head'], center-head_x*sx, 0., (head[2]-head[0])*sx, head_height,
+                  .46*depth-.5*measured, measured, back=rear_head,
+                  skull=[center, offset, 1000*chin, face])
     if long_hair:
         crown_x, crown = section(locks, .55*nape[0] if nape else min(.49, chin*.55/hair))
         sx = min(face*1.08/crown, face*2.30/(locks[2]-locks[0]))
@@ -465,7 +445,7 @@ def _shade_rim(region, tile, part, height):
                   side_rgba=chart, classified_views=True)
 
 
-def volume(atlas, part, height, rest=None, relief=None, side_atlas=None):
+def volume(atlas, part, height, rest=None, relief=None, side_atlas=None, features=None):
     from scipy.ndimage import distance_transform_edt
     from .image_volume import build_layer_volume, _normals
 
@@ -546,7 +526,10 @@ def volume(atlas, part, height, rest=None, relief=None, side_atlas=None):
         depth = np.sqrt(np.maximum(0., half**2 - (px-.5*(left+right))**2))
         pos[:, 2] = np.sign(pos[:, 2])*depth*part['thickness']*height/tile.shape[1]
     lateral = None
-    if side_atlas is not None or part.get('fitSections'):
+    if 'skull' in part:
+        from .sheet_head import shape_head
+        shape_head(region, part, height, side_atlas, features, factor)
+    elif side_atlas is not None or part.get('fitSections'):
         from .sheet_sections import fit_section
         lateral = fit_section(region, part, height, side_atlas)
     if part['id'] == 'outfit':

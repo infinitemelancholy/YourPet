@@ -312,6 +312,11 @@ def build(parts_file, output, rig_file=None):
     regions, observed = [], []
     profile_sheets = {}
     for part in source['parts']:
+        if part.get('surface') == 'neck':
+            from .sheet_rig import neck_volume
+            regions.append(neck_volume(rest, part['skin']))
+            observed.append(None)
+            continue
         if part.get('png'):
             rgba = atlases[part['id']] if part.get('surface') == 'cutout' else pixels(part['png'])
             visibility = pixels(part['observedFrontPng'])[:,:,3] >= 128 if part.get('observedFrontPng') else None
@@ -339,7 +344,7 @@ def build(parts_file, output, rig_file=None):
             from .sheet_model import volume as cutout_volume
             layer = layers.get(part['id'])
             regions.append(cutout_volume(rgba, part, figure_height, rest, layer[2] if layer else None,
-                                         opts.get('side_rgba') if 'sideCrop' in part else None))
+                                         opts.get('side_rgba') if 'sideCrop' in part else None, features))
             observed.append(None)
             continue
         if part.get('surface') == 'sweep':

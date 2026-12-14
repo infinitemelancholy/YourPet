@@ -12,9 +12,41 @@ from petgen.chat import _previous_artwork
 from petgen.face_landmarks import locate
 from petgen.face_topology import eyelids
 from petgen.sheet_proportions import _compact, _hair, _visible_tip, view_sections
+from petgen.sheet_rig import humanoid_skeleton
 
 
 class ChatArtworkTest(unittest.TestCase):
+    def test_reference_lengths_follow_the_body_below_the_stylized_chin(self):
+        def pose(knee, wrist):
+            points = {}
+            for side, sign in [('left', 1), ('right', -1)]:
+                for name,x,y in [('shoulder',.10,.24), ('elbow',.11,.38), ('wrist',.12,wrist),
+                                 ('hip',.06,.50), ('knee',.06,knee), ('ankle',.06,.91)]:
+                    points[side+'_'+name] = np.array([sign*x,y])
+            return humanoid_skeleton(.30, dict(original=.20,points=points))
+
+        a,b = pose(.68,.49),pose(.73,.55)
+        self.assertAlmostEqual(a['hips'][1], 562.5)
+        self.assertEqual(a['rightFoot'][:2], b['rightFoot'][:2])
+        self.assertLess(a['rightLowerLeg'][1], b['rightLowerLeg'][1])
+        self.assertLess(a['leftHand'][1], b['leftHand'][1])
+        self.assertGreater(a['leftLowerLeg'][2], a['leftFoot'][2])
+        self.assertLess(a['neck'][2], a['spine'][2])
+
+    def test_profile_retains_a_vault_socket_nose_and_forward_chin(self):
+        y,x = np.indices((200,200))
+        tile = np.full((200,200,4),255,np.uint8)
+        tile[:,:,3] = 255*((x-99.5)**2+(y-99.5)**2<100**2)
+        part = dict(id='head', crop=[0,0,200,200], placement=[350.,0.,300.,300.],
+                    thickness=.30, centerDepth=-.01, skull=[500.,0.,300.,300.])
+        volume = sheet_model.volume(tile,part,1000,features=[70,130,130,130,100,170,20,15,10])
+        x,y,z = volume['positions'].T
+        self.assertGreater(np.ptp(z), .94*np.ptp(x))
+        def front(row):
+            return z[(abs(y-row)<3)&(abs(x-500)<5)].max()
+        self.assertGreater(front(227), front(195)+6)
+        self.assertGreater(front(298), 45)
+
     def test_matching_profile_is_measured_in_figure_units(self):
         with TemporaryDirectory() as tmp:
             views = {}
@@ -51,7 +83,11 @@ class ChatArtworkTest(unittest.TestCase):
                          face=[35, 76, 85, 76, 60, 99, 14, 11, 8])
             project.write_json(original/'chat.json', prefs)
             identity = wardrobe.freeze(look, wardrobe.character(original))
+            rig = wardrobe.rig_template(original)
             original.rename(root/'retired')
+            complete = sheet_model.register(root/'parts.png', look/'complete.json', rig=rig)
+            self.assertEqual(complete['joints'], base['joints'])
+            self.assertEqual({p['id']:p['handForm'] for p in complete['parts'] if 'handForm' in p}, rig['hands'])
             # Different canvas and angled sleeves. The new hand drawings
             # mark the cuff, without dictating a new bind pose or palm.
             cloth = np.zeros((360, 520, 4), np.uint8)

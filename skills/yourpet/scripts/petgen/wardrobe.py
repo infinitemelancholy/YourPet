@@ -24,6 +24,13 @@ def character(workspace):
                 paint=root / refs[prefs['paint']]['path'] if prefs.get('paint') else None)
 
 
+def rig_template(workspace):
+    """Copy joint positions and finger construction, without copying textures."""
+    base = character(workspace)
+    return dict(revision=base['revision'], chin=base['proportions'][0], joints=base['joints'],
+                hands={p['id']:p['handForm'] for p in base['parts'] if 'handForm' in p})
+
+
 def freeze(root, base):
     """Import the shared art so removing an old project cannot break a new outfit."""
     sources = [project.import_reference(root, path, role='source')['id'] for path in base['sources']]

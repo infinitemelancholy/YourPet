@@ -1,0 +1,84 @@
+"""Derive the joint chain from the person before fitting the garment panels."""
+
+import numpy as np
+
+
+def humanoid_skeleton(chin, standing=None):
+    """Fit a bilateral rest pose. The photographed stance is not a bind pose."""
+    center = 500.
+    jaw = 1000*chin
+    body = 1000-jaw
+    shoulder = jaw+25.
+    hip = shoulder+(1000.-shoulder)*.365
+    ankle = 925.
+    knee = (hip+ankle)/2
+    reach = min(270., (hip-shoulder)*1.16)
+    elbow = .49
+    arm_x, leg_x = 82., 39.
+    spread = 0.
+    if standing:
+        points = standing['points']
+        scale = body/(1.-standing['original'])
+
+        def level(name):
+            return 1000.-scale*(1.-.5*(points['left_'+name][1]+points['right_'+name][1]))
+
+        def span(name):
+            return .5*scale*abs(points['left_'+name][0]-points['right_'+name][0])
+
+        # Work in chin-to-sole units so stylizing the head does not shorten
+        # just the shins. A lifted foot or bent arm must not enter the pose.
+        hip = np.clip(level('hip'), jaw+.32*body, jaw+.46*body)
+        ankle = np.clip(level('ankle'), 1000.-.15*body, 1000.-.075*body)
+        leg_x = np.clip(span('hip'), .05*body, .081*body)
+        knee = .5*(hip+ankle)
+        if {'left_knee','right_knee'} <= points.keys():
+            knee = np.clip(level('knee'), hip+.42*(ankle-hip), hip+.58*(ankle-hip))
+        if {'left_shoulder','right_shoulder'} <= points.keys():
+            shoulder = np.clip(level('shoulder'), jaw+.025*body, jaw+.064*body)
+            arm_x = np.clip(span('shoulder'), .098*body, .16*body)
+        arms, offsets = [], []
+        for side in ('left_', 'right_'):
+            keys = [side+key for key in ('shoulder', 'elbow', 'wrist')]
+            if all(key in points for key in keys):
+                line = np.array([points[key] for key in keys])
+                arms.append(np.linalg.norm(np.diff(line, axis=0), axis=1)*scale)
+                offsets.append(abs(line[-1,0]-line[0,0])*scale)
+        if arms:
+            upper, lower = np.mean(arms, axis=0)
+            reach = np.clip(upper+lower, .28*body, .41*body)
+            elbow = np.clip(upper/reach, .43, .56)
+            spread = min(np.mean(offsets), .22*reach)
+            reach = np.sqrt(reach**2-spread**2)
+
+    trunk = hip-shoulder
+    shin = ankle-knee
+    joints = dict(hips=[center, hip, 0.], spine=[center, hip-.38*trunk, .035*trunk],
+                  chest=[center, shoulder+.28*trunk, -.023*trunk],
+                  upperChest=[center, shoulder+.05*trunk, -.034*trunk],
+                  neck=[center, jaw-5., -.025*jaw], head=[center, .80*jaw, -.035*jaw])
+    for side,sign in (('right',-1),('left',1)):
+        leg = center + sign*leg_x
+        arm = center + sign*arm_x
+        joints[side+'UpperLeg'] = [leg,hip,0.]
+        joints[side+'LowerLeg'] = [leg,knee,.035*shin]
+        joints[side+'Foot'] = [leg,ankle,-.026*shin]
+        joints[side+'Toes'] = [leg,1000.-.29*(1000.-ankle),.235*shin]
+        joints[side+'Shoulder'] = [center+sign*.29*arm_x, shoulder-.022*trunk, 0.]
+        joints[side+'UpperArm'] = [arm,shoulder,.08*reach]
+        joints[side+'LowerArm'] = [arm+sign*spread*elbow,shoulder+reach*elbow,.08*reach]
+        joints[side+'Hand'] = [arm+sign*spread,shoulder+reach,.08*reach]
+    return joints
+
+
+def neck_volume(rest, skin):
+    """Bridge the skull base and collar with a closed, skinned neck."""
+    from .image_sweep import build_sweep
+
+    base, pivot, head = (rest[key] for key in ('upperChest','neck','head'))
+    radius = .16*(rest['leftUpperArm'][0]-rest['rightUpperArm'][0])
+    path = [[*p, r*radius, .94*r*radius] for p, r in (
+        (.75*head+.25*pivot, 1.15), (pivot, 1.), (.65*base+.35*pivot, 1.22))]
+    colour = np.clip(np.array(skin)*[.95,.87,.86], 0., 255.)
+    tile = np.full((2,2,4), [*colour,255], dtype=np.uint8)
+    return build_sweep(path, tile)
