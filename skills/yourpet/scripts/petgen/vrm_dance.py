@@ -1,7 +1,7 @@
 """Recover weight transfer and independent joint motion on a continuous frontal shot."""
 import numpy as np
 from scipy.linalg import solve_banded
-from scipy.ndimage import gaussian_filter1d, median_filter
+from scipy.ndimage import gaussian_filter1d, maximum_filter1d, median_filter
 from scipy.spatial.transform import Rotation
 
 
@@ -32,9 +32,33 @@ def broad_foot_axes(world):
     return _axis('y', -outward) @ _axis('z', .15*outward - roll) @ world
 
 
+def _airborne(joints, threshold, hips, scale, dt):
+    """Estimate two-foot clearance between nearby landings in a continuous shot."""
+    toes = np.full((len(joints), 2), np.nan)
+    for i, row in enumerate(joints):
+        for j, side in enumerate(('left', 'right')):
+            toes[i, j] = max((row[k]['y'] for k in (side+'_big_toe', side+'_small_toe')
+                              if k in row and row[k]['score'] >= threshold), default=np.nan)
+    visible = np.isfinite(toes).all(axis=1)
+    # The lower foot describes support. A kick, a step or a missing toe
+    # cannot establish that both feet have left the ground.
+    floor = np.where(visible, toes.max(axis=1), -np.inf)
+    radius = round(.25/dt)
+    def baseline(track):
+        bounds = [maximum_filter1d(track, 2*radius+1, origin=offset, mode='nearest')
+                  for offset in (-radius, radius)]
+        return np.minimum(*bounds)
+
+    lift = np.subtract(baseline(floor), floor, out=np.zeros(len(joints)), where=visible)
+    lift = median_filter(lift, size=3, mode='nearest')
+    ascent = baseline(hips)-hips
+    weight = np.clip((np.minimum(ascent, lift)/scale-.04)/.04, 0., 1.)
+    return np.where(visible, weight*lift/scale, 0.)
+
+
 def _space_steps(worlds, rig, ankles, scale, contact, dt, *, toe_out=True):
     """Separate adjacent shoes and return each ankle-to-sole offset in world axes."""
-    from scipy.ndimage import label, maximum_filter1d
+    from scipy.ndimage import label
 
     names, rest = rig['joint_names'], rig['joint_rest']
     upper, lower, feet = [[names.index(s+k) for s in ('left', 'right')]
@@ -104,9 +128,11 @@ def _space_steps(worlds, rig, ankles, scale, contact, dt, *, toe_out=True):
     swing = Rotation.from_rotvec(turns.reshape(-1, 3)).as_matrix().reshape(len(legs), 2, 3, 3)
     worlds[:, upper] = swing @ worlds[:, upper]
     worlds[:, lower] = swing @ worlds[:, lower]
-    # The ankle orientation stays fixed during separation. Positive Y is
-    # down in the solver, so the bottom centre is one radius along local Y.
-    return offsets + axes[:, :, :, 1] * radii[:, 1, None]
+    # Preserve the centre of support in XZ. The lowest point in Y can
+    # move from heel to toe as the foot pitches.
+    soles = offsets + axes[:, :, :, 1] * radii[:, 1, None]
+    soles[:, :, 1] = offsets[:, :, 1] + (np.abs(axes[:, :, 1])*radii).sum(axis=2)
+    return soles
 
 
 def articulate(rows, poses, rig, threshold, *, broad_feet=False):
@@ -233,15 +259,18 @@ def articulate(rows, poses, rig, threshold, *, broad_feet=False):
 
     foot = positions[:,feet]
     target = (hips[:,0]-smooth(ankles[:,:,0].mean(axis=1), .38)) * length/scale
-    sink = np.clip(length-foot[:,:,1].max(axis=1), -.08*length, .22*length)
     if measured:
         sole = foot + sole_offsets
+        centres, radii = rig['foot_boxes'].transpose(1, 0, 2)
+        ground = (rest[feet, 1]-rest[0, 1]+centres[:, 1]+radii[:, 1]).max()
+        flight = _airborne(joints, threshold, hips[:, 1], scale, dt)
+        sink = ground-sole[:, :, 1].max(axis=1)-length*flight
         clearance = sole[:,:,1].max(axis=1, keepdims=True) - sole[:,:,1]
         # Interpolated ankle positions help reconstruct a pose but cannot
         # establish support. Ease changes in confidence only at observed feet.
         tracked = np.column_stack((observed['left_ankle'], observed['right_ankle']))
         support = contact * np.exp(-(clearance/(.10*length))**2) * tracked
-        support = smooth(support) * tracked
+        support = smooth(support) * tracked * (flight[:, None] == 0.)
         # A frontal recording gives no absolute depth. Centre the depth
         # correction on zero and limit it relative to this rig's leg length.
         goal = np.column_stack((target, np.zeros_like(target)))
@@ -250,6 +279,7 @@ def articulate(rows, poses, rig, threshold, *, broad_feet=False):
         limit = length * np.array([.34, .115])
         x, z = (limit * np.tanh(smooth(travel, .065)/limit)).T
         return np.column_stack((x, smooth(sink,.039), z))
+    sink = np.clip(length-foot[:,:,1].max(axis=1), -.08*length, .22*length)
     travel = _support_track(target, foot[:,:,0], contact, np.diff(times))
     shift = .34*length*np.tanh(travel/(.34*length))
     return np.column_stack((smooth(shift,.036), smooth(sink,.039), np.zeros(len(rows))))

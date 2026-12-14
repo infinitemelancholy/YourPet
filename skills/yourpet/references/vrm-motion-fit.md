@@ -36,6 +36,8 @@ Run `python scripts/setup_models.py --core --dwpose --gestures --pose-depth` bef
 
 Single-camera depth is an estimate. The solver fits the torso, scales bent arms to the character and estimates a hinge plane for each knee. Missing tracks fall back to projected directions. For a supported turn, `motion.pivotTurns` records the interval, support foot, angle and number of rear-view cues. The solver interpolates body poses between the two frontal stances. Check those intervals against the original footage, especially when the performer's back hides the limbs.
 
+For jumps, include the ground before takeoff and after landing. The solver compares the lower of the two visible forefeet against nearby planted positions and checks whether the hips rise with them. It uses the model's shoe bounds to position the soles during a crouch. A moving camera or hidden toes can make the height unreliable.
+
 Inspect the frames before, during and after a turn. The projected sides can be ambiguous when fingers overlap. The humanoid solver uses the character's arm lengths and face proportions when aiming near the mouth and forehead. Compare the fingertips as well as the wrist height. For a face-only clip, check that the unobserved arms stay relaxed.
 
 ## Cropped dance shots

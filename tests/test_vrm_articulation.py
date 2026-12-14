@@ -8,6 +8,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'skills/yourpet/scripts'))
 from petgen.vrm_body import fit_body
+from petgen.vrm_dance import _airborne
 from petgen.vrm_gestures import apply_gestures
 from petgen.vrm_pivot import pivot_turns
 from petgen.source_gestures import _palm
@@ -72,6 +73,39 @@ class ArticulationTest(unittest.TestCase):
         np.testing.assert_allclose(world[2, 3, :, 1], [0., 0., 1.], atol=1.e-6)
         np.testing.assert_allclose(world[2, 4, :, 1], [0., 1., 0.], atol=1.e-6)
         self.assertLess(world[2, 2, 2, 1], world[2, 0, 2, 1])
+
+    def test_rear_view_wraps_without_a_false_front_pose(self):
+        from scipy.ndimage import gaussian_filter1d
+
+        names = ['hips', 'chest', 'head']
+        rows = []
+        for yaw in np.deg2rad([116, 119, 124, 145, 165, 179, -179, -168, -155]):
+            axis = np.array([np.cos(yaw), 0., -np.sin(yaw)])
+            shoulders = np.array([0., -.45, 0.])
+            trunk = [.12*axis, -.12*axis, shoulders+.18*axis, shoulders-.18*axis]
+            rows.append(dict(details=dict(body=dict(torso=trunk))))
+        world = np.tile(np.eye(3), (len(rows), len(names), 1, 1))
+        fit_body(rows, np.arange(len(rows))*.04, world, names,
+                 lambda x, sigma: gaussian_filter1d(x, sigma/.04, axis=0, mode='nearest'), None)
+        self.assertTrue(np.all(world[:, :, 2, 2] < -.4))
+        self.assertLess(np.max(np.linalg.norm(np.diff(world[:, 0, :, 2], axis=0), axis=1)), .4)
+
+    def test_clearance_requires_two_visible_feet_and_rising_hips(self):
+        rows = []
+        hips = np.full(24, 100.)
+        for i in range(len(hips)):
+            rows.append(dict(left_big_toe=dict(y=200., score=.9), right_big_toe=dict(y=200., score=.9)))
+            if i in (4, 5, 6, 7, 14, 15, 16, 17):
+                rows[-1]['left_big_toe']['y'] -= 15
+                hips[i] -= 20
+            if 14 <= i <= 17:
+                rows[-1]['right_big_toe']['y'] -= 15
+        flight = _airborne(rows, .45, hips, 100., .04)
+        np.testing.assert_allclose(flight, np.r_[np.zeros(14), [.15]*4, np.zeros(6)])
+        self.assertFalse(_airborne(rows, .45, np.zeros_like(hips), 100., .04).any())
+        for i in range(14, 18):
+            del rows[i]['right_big_toe']
+        self.assertFalse(_airborne(rows, .45, hips, 100., .04).any())
 
     def test_turn_keeps_the_support_foot_and_never_bridges_a_cut(self):
         rig = dict(joint_names=['hips', 'leftFoot', 'leftIndexDistal'], joint_parents=[-1, 0, 0],

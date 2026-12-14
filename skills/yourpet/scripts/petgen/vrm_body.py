@@ -79,16 +79,20 @@ def fit_body(rows, times, worlds, names, smooth, rest):
     down = _unit((left+right)-(ls+rs))
     pelvis = np.arctan2(-lateral[:, 2], lateral[:, 0])
     shoulders = np.arctan2(rs[:, 2]-ls[:, 2], ls[:, 0]-rs[:, 0])
-    # Do not turn an isolated left/right label swap into a half-turn.
-    # Full rotations need the bracketed profile observations in vrm_pivot.
-    aligned = (abs(pelvis) < 1.92) & (abs(shoulders) < 1.92)
-    facing = smooth(np.where(aligned, pelvis, 0.), .06)
-    twist = np.clip(shoulders-pelvis, -.70, .70)
+    # Check the two axes against each other, independent of camera yaw.
+    # Filtering unit vectors keeps +179 and -179 degrees beside each other.
+    difference = shoulders-pelvis
+    aligned = np.cos(difference) > 0.
+    horizontal = _unit(lateral[:, [0, 2]])
+    direction = smooth(horizontal*(aligned*seen)[:, None], .06)
+    facing = np.arctan2(-direction[:, 1], direction[:, 0])
+    consistent = aligned & ((horizontal*direction).sum(axis=1) > 0.)
+    twist = np.clip(np.arctan2(np.sin(difference), np.cos(difference)), -.70, .70)
     local = (_axis('y', -facing) @ down[:, :, None])[:, :, 0]
     pitch = np.arctan2(local[:, 2], local[:, 1])
     tilt = np.arcsin(np.clip(lateral[:, 1], -.45, .45))
     lean = np.arctan2(-local[:, 0], np.hypot(local[:, 1], local[:, 2]))
-    torso_weight = seen*smooth(aligned.astype(float), .075)
+    torso_weight = seen*smooth(consistent.astype(float), .075)
     # Distribute flexion and axial rotation through the chain. The transforms
     # here are absolute. Conversion back to parent-relative angles follows.
     for bone, bend, turn in (('hips', .54, 0.), ('spine', .88, .33), ('chest', 1., .75),
@@ -100,15 +104,17 @@ def fit_body(rows, times, worlds, names, smooth, rest):
         roll = tilt*(1.-turn)+lean*turn
         frame = _axis('y', yaw) @ _axis('z', roll) @ _axis('x', bend*pitch)
         influence = .64 if bone in ('head', 'neck') else .9
+        # A frontal roll estimate ceases to constrain yaw in profile.
+        influence = 1.-(1.-influence)*np.maximum(np.cos(yaw), 0.)
         worlds[:, k] = _blend(worlds[:, k], frame, influence*torso_weight)
 
     for side in ('left', 'right'):
+        if side+'Shoulder' in names:
+            k = names.index(side+'Shoulder')
+            worlds[:, k] = _blend(worlds[:, k], _axis('y', facing+twist) @ _axis('z', lean),
+                                  torso_weight)
         arm, visible = track(side+'Arm')
         if arm is not None:
-            if side+'Shoulder' in names:
-                k = names.index(side+'Shoulder')
-                worlds[:, k] = _blend(worlds[:, k], _axis('y', facing+twist) @ _axis('z', lean),
-                                      torso_weight*visible)
             _fit_arm(worlds, names, rest, side, arm, trunk, torso_weight*visible)
         chain, observed = track(side)
         if chain is None:

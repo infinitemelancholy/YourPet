@@ -184,11 +184,14 @@ clearance => {
     }
     return distance
   }
-  function headTravel(probe, direction, radius, outward) {
+  function headTravel(probe, direction, radius, outward, alongArm) {
     // Let the elbow slide outward at the temple. Across the centre line
     // keep the wrist in front instead of pushing it to the opposite side.
     const flank = Math.max(0, Math.min(1,outward*probe.x/(.1*height)))
-    direction.set(outward*flank*2.2, -.05, 1).normalize()
+    // At full reach, pushing along the upper arm loses the entire correction
+    // when its length is restored. Slide the elbow below the cheek while
+    // leaving the wrist free to reach above the brow.
+    direction.set(outward*flank*2.2, -.05-1.5*flank*(1-alongArm), 1).normalize()
     let distance = radius*.27
     for (let j=head.length-1; j>=0; j--) {
       const n = headNormals[j]
@@ -211,6 +214,10 @@ clearance => {
     const wrist = end.clone().add(shoulder).applyMatrix4(inv)
     const goal = sourceWrist.clone().applyMatrix4(inv)
     const outward = Math.sign(origin.x)
+    // Screen height is reliable across the face. In profile, using it alone
+    // pulls the wrist backwards into the cheek as the torso leans forward.
+    const up = point.clone().set(0,1,0).transformDirection(inv)
+    const front = facing.z**2 / Math.max(1e-10, facing.x**2+facing.z**2)
     // A short shoulder-to-eye distance lets a folded forearm reach the
     // brow. Start preserving the requested height halfway up the forearm.
     // Fade across the face so the elbow can still pass under the chin.
@@ -227,7 +234,8 @@ clearance => {
     const lowerNormal = projectedNormal(forearm)
     let headWeight = 0
     const change = point.clone(), probe = point.clone()
-    for (let pass=0; pass<32; pass++) {
+    for (let pass=0; pass<39; pass++) {
+      if (pass===32 && !headWeight) break
       for (let i=0; i<radii.length; i++) {
         const t = i/(radii.length-1)
         probe.lerpVectors(elbow, wrist, t)
@@ -244,7 +252,7 @@ clearance => {
           change.set(outward*flank*flank,0,1+Math.max(0,probe.z/radius)).normalize()
           gap = sleeveTravel(probe,change,outward,bands[side][i].planes)
           if (gap<=0) {
-            gap = headTravel(probe,change,radii[i],outward)
+            gap = headTravel(probe,change,radii[i],outward,t)
             headWeight = Math.max(headWeight,3*gap/radii[i])
           }
         } else {
@@ -273,11 +281,14 @@ clearance => {
       }
       // A broad cuff can slide down while clearing the temple. For a measured
       // high reach, relax the projected angles and recover just the lost
-      // height. Leave one full pass for clearance and both link lengths.
-      if (brow && headWeight && pass>=28 && pass<31) {
-        wrist.y += brow*lift*headWeight*Math.max(0,goal.y-wrist.y)
+      // height. A side-on reach needs extra clearance passes before settling.
+      if (brow && headWeight && pass>=28 && pass<38) {
+        const strength = brow*lift*headWeight
+        const heightGap = up.dot(probe.subVectors(goal,wrist))
+        if (pass<35) wrist.y += (1-front)*strength*Math.max(0,goal.y-wrist.y)
+        wrist.addScaledVector(up,front*strength*Math.max(0,heightGap))
       }
-      // Keep the last eight passes free of cross-body pulls.
+      // Keep the final settling passes free of cross-body pulls.
       if (recover && pass<24) {
         wrist.x += .22*recover*(goal.x-wrist.x)
         wrist.y += .37*recover*(goal.y-wrist.y)
