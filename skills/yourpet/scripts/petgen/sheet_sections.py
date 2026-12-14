@@ -139,7 +139,8 @@ def drape_hair(hair, cloth, rest, height, sections=None):
     z -= drape * np.maximum(0.0, target - 0.12 * height)
     if sections:
         # The profile spans both garment and hair. Subtract the dressed front
-        # before fitting the back arc. Move both faces of a lock together.
+        # before fitting the back arc. A projecting accessory can also
+        # contribute to the outline, especially at the tips of long hair.
         grid = np.linspace(0, height, len(sections['depth']))
         front = np.zeros_like(rows)
         np.maximum.at(front, bins, cz[core])
@@ -156,5 +157,10 @@ def drape_hair(hair, cloth, rest, height, sections=None):
         # the skirt. A loose strand may extend beyond the reference outline.
         sweep = np.minimum(.33*radius, .12*height)*across**2
         root = sections['crownDepth']*height*np.minimum(1., y/(.12*height))
-        z += drape*(sweep*.83 - fullness*.9*(1-across**2)) - (1-drape)*root*(1-across**2)
+        # Expand the outer layers more than the underside touching the
+        # garment. Let thin tips settle back towards the dressed surface.
+        clearance = -z - np.interp(y, rows, envelope)
+        outer = np.clip((clearance/height - .018)/.075, 0., 1.)
+        outer *= outer*(3.-2.*outer)
+        z += drape*(sweep*.83 - fullness*outer*(1-across**2)) - (1-drape)*root*(1-across**2)
     hair['normals'] = _normals(hair['positions'], hair['triangles'])

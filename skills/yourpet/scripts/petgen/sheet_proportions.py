@@ -38,7 +38,7 @@ def _garment_error(subject, pixels, mask):
     return best
 
 
-def _figure(reference, garment):
+def _figure(reference, garment, *, paired=False):
     with Image.open(reference) as source:
         source = ImageOps.exif_transpose(source).convert('RGBA')
         source.thumbnail((1536, 2048))
@@ -60,7 +60,14 @@ def _figure(reference, garment):
             continue
         solid = labels[y:y+h, x:x+w] == i
         image = np.where(solid[:, :, None], rgb[y:y+h, x:x+w], np.uint8(247))
-        figures.append((image, solid))
+        figures.append((image, solid, x) if paired else (image, solid))
+    if paired:
+        # The documented side/back sheet is ordered horizontally. Components
+        # are discovered by top edge, so a taller hairstyle can come first.
+        if len(figures) != 2:
+            return None
+        left, right = sorted(figures, key=lambda item: item[2])
+        return dict(side=left[:2], back=right[:2])
     if len(figures) == 1:
         return figures[0]
     if not figures or garment is None:
@@ -157,8 +164,13 @@ def view_sections(views, chin):
     """Measure silhouette spans in standing-height units, independent of canvas padding."""
     profiles = {}
     rows = np.linspace(0, 1, 101)
+    paired = 'side' in views and views['side'] == views.get('back')
+    if paired:
+        pair = _figure(views['side'], None, paired=True)
+        if not pair:
+            return None
     for angle in ('back', 'side'):
-        figure = _figure(views.get(angle, views['front']), None)
+        figure = pair[angle] if paired else _figure(views.get(angle, views['front']), None)
         if figure is None:
             return None
         _, mask = figure
@@ -213,14 +225,23 @@ def _visible_tip(image, solid, source_chin, colours):
     index = tuple(np.moveaxis(pixels // 8, 2, 0))
     hair = density(colours[1])[index]
     cloth = density(np.vstack(colours[2:]))[index]
-    visible &= (hair > 5*cloth) & (hair > .00007)
-    _, labels, stats, _ = cv2.connectedComponentsWithStats(visible)
+    # A dark outline or a highlight can split a lock into several islands.
+    # Join small gaps in the supporting colour mask, but only grow strands
+    # from confident hair near the head. Never count filled gaps as paint.
+    seeds = (visible != 0) & (hair > 5*cloth) & (hair > .00007)
+    visible &= (hair > 1.5*cloth) & (hair > .00007)
+    radius = round(.013*height)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2*radius+1,)*2)
+    linked = cv2.morphologyEx(visible, cv2.MORPH_CLOSE, kernel)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(linked)
+    stop = round(height*source_chin)
+    roots = set(labels[:stop][seeds[:stop]])
     # A few matching pixels on the collar or a narrow strand draped
     # over the front do not establish the length of the whole back.
     continuous = [i for i, (_, y, _, h, _) in enumerate(stats[1:], 1)
-                  if y <= height*source_chin and y+h > height*(source_chin+.10)]
+                  if i in roots and y+h > height*(source_chin+.10)]
     if continuous:
-        width = _width(np.isin(labels, continuous))
+        width = _width(visible & np.isin(labels, continuous))
         rows = np.flatnonzero(width > .03)
         if rows.size and rows[-1]/height > source_chin+.10:
             return (rows[-1]+1)/height

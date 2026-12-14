@@ -140,6 +140,17 @@ class ChatArtworkTest(unittest.TestCase):
             self.assertAlmostEqual(fit['headRatio'], .8)
             self.assertAlmostEqual(fit['depth'][45], .32)
             self.assertAlmostEqual(fit['width'][45], .4)
+            # The back starts above the profile, so component order differs
+            # from left-to-right order on the shared reference sheet.
+            pair = np.zeros((260, 300, 4), dtype=np.uint8)
+            pair[:, :160] = mask
+            pair[10:195, 190:270] = pair[195:210, 220:240] = 255
+            both = Path(tmp)/'both.png'
+            Image.fromarray(pair).save(both)
+            paired = view_sections(dict(views, side=both, back=both), .33)
+            self.assertAlmostEqual(paired['headRatio'], .8)
+            self.assertAlmostEqual(paired['depth'][45], .32)
+            self.assertAlmostEqual(paired['width'][45], .4)
 
     def test_new_sleeves_fit_the_character_without_moving_the_face_or_hands(self):
         with TemporaryDirectory() as tmp:
@@ -252,6 +263,8 @@ class ChatArtworkTest(unittest.TestCase):
         solid = np.ones(pixels.shape[:2], bool)
         end = _visible_tip(pixels, solid, .25, colours)
         self.assertAlmostEqual(_hair(.33, [head, long], end), .55, delta=.02)
+        pixels[140:144] = outfit
+        self.assertAlmostEqual(_visible_tip(pixels, solid, .25, colours), .55, delta=.02)
         self.assertIsNone(_visible_tip(pixels, solid, .25, [None, colours[1], colours[1]]))
 
     def test_round_shoulder_uses_visible_arms_instead_of_the_widening_head(self):
