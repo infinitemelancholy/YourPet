@@ -302,6 +302,7 @@ def build(parts_file, output, rig_file=None):
         inverseBindMatrices=mesh.accessor(inverse.transpose(0,2,1).reshape(-1,16), 'MAT4', 5126, '<f4')))
     springs = dict(spring_specs)
     summaries = []
+    expressions = {'preset':{},'custom':{}}
     soles = {'left': [], 'right': []}
     digests = {}
     def input_digest(filename):
@@ -343,8 +344,13 @@ def build(parts_file, output, rig_file=None):
         if part.get('surface') == 'cutout':
             from .sheet_model import volume as cutout_volume
             layer = layers.get(part['id'])
+            outer = part.get('outerPng')
+            if outer and outer not in sheets:
+                from .sheet_model import outer_chart, outer_texture
+                sheets[outer] = outer_chart(outer_texture(root/outer, part.get('outerRegion')))
             regions.append(cutout_volume(rgba, part, figure_height, rest, layer[2] if layer else None,
-                                         opts.get('side_rgba') if 'sideCrop' in part else None, features))
+                                         opts.get('side_rgba') if 'sideCrop' in part else None, features,
+                                         layer[1] if layer else None, sheets.get(outer)))
             observed.append(None)
             continue
         if part.get('surface') == 'sweep':
@@ -482,9 +488,15 @@ def build(parts_file, output, rig_file=None):
             draws = []
             item = dict(name=label, primitives=draws)
             if morph:
-                target,offset = morph
-                delta = mesh.accessor(offset[vi]*units,'VEC3',5126,'<f4',34962,True)
-                item.update(weights=[0.],extras=dict(targetNames=[target]))
+                targets = []
+                item.update(weights=[0.]*len(morph),extras=dict(targetNames=list(morph)))
+                for n,(target,offset) in enumerate(morph.items()):
+                    delta = mesh.accessor(offset[vi]*units,'VEC3',5126,'<f4',34962,True)
+                    targets.append(dict(POSITION=delta))
+                    if part['id']=='head':
+                        section = 'preset' if target in ('aa','blinkLeft','blinkRight') else 'custom'
+                        binds = expressions[section].setdefault(target, dict(morphTargetBinds=[]))
+                        binds['morphTargetBinds'].append(dict(node=len(doc['nodes']),index=n,weight=1.))
             for material_id, face in enumerate(charts):
                 selected = local[region['face_material'][group]==material_id]
                 if not len(selected):
@@ -499,7 +511,7 @@ def build(parts_file, output, rig_file=None):
                 attrs = dict(a,TEXCOORD_0=mesh.accessor(uv[vi],'VEC2',5126,'<f4',34962))
                 draw = dict(attributes=attrs, indices=index, material=materials[face])
                 if morph:
-                    draw['targets'] = [dict(POSITION=delta)]
+                    draw['targets'] = targets
                 draws.append(draw)
             index = len(doc['meshes'])
             doc['meshes'].append(item)
@@ -507,7 +519,7 @@ def build(parts_file, output, rig_file=None):
             doc['nodes'].append(dict(name=label+' surface',mesh=index,skin=0))
             surfaces.append(label)
         references = {key: input_digest(part[key]) for key in
-                      ('png','backPng','sidePng','observedFrontPng','wrapTexture','cutoutFrontPng','cutoutSidePng',
+                      ('png','backPng','sidePng','outerPng','observedFrontPng','wrapTexture','cutoutFrontPng','cutoutSidePng',
                        'observedSidePng','observedOppositeSidePng','oppositeSideCutoutPng','fabricTexture','liningTexture')
                       if part.get(key)}
         summaries.append(dict(part=part['id'], triangles=len(region['triangles']), bones=bones, surfaces=surfaces,
@@ -531,6 +543,8 @@ def build(parts_file, output, rig_file=None):
                 licenseUrl='https://vrm.dev/licenses/1.0/', avatarPermission='onlyAuthor',
                 allowRedistribution=False, modification='allowModification')
     ext = {'VRMC_vrm': dict(specVersion='1.0',meta=meta,humanoid=dict(humanBones=human))}
+    if expressions['preset']:
+        ext['VRMC_vrm']['expressions'] = expressions
     if springs:
         ext['VRMC_springBone'] = dict(specVersion='1.0', springs=[
             dict(name=name,joints=[dict(node=keys.index(k), stiffness=1.35, dragForce=.55, gravityPower=.08,

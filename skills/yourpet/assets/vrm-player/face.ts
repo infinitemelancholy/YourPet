@@ -17,7 +17,6 @@ uniform vec2 petCorners;
 uniform sampler2D petSocket;
 uniform sampler2D petPaint;
 uniform bool petAuthored;
-uniform vec2 petTile;
 uniform vec3 petStyles[4];
 uniform bool petFitted;
 uniform vec4 petTension; // upper lip, lateral stretch, pressure, rounding
@@ -80,14 +79,23 @@ vec3 petExpression(vec3 base, vec2 tex) {
       weight = shape.b;
     }
     float joyLine = smoothstep(.14,.91,smile);
-    float arc = mix(.26-.55*xx,-.145+.72*xx,joyLine)-.087*outer;
-    float lineWidth = .061+.093*weight;
+    // A resting lid settles towards the lower rim. When the cheeks
+    // rise, the two lids meet in an arch following the upper rim.
+    float resting = .28-.54*xx-.082*outer;
+    float laughing = -.245+.74*xx-.074*outer;
+    float lineWidth = .085+.12*weight;
     if (petAuthored) {
-      vec3 style = mix(first ? petStyles[0] : petStyles[1],first ? petStyles[2] : petStyles[3],joyLine);
-      arc = mix(.26,-.145,joyLine)+style.x*xx+style.y*outer;
-      lineWidth = style.z;
+      vec3 relax = first ? petStyles[0] : petStyles[1];
+      vec3 laugh = first ? petStyles[2] : petStyles[3];
+      // A fringe or a flat stroke in a portrait can hide the curvature.
+      // Retain the signed arc of the measured socket in that case.
+      resting = mix(resting, .28+min(relax.x,-.38)*xx+relax.y*outer, .42);
+      laughing = mix(laughing, -.245+max(laugh.x,.58)*xx+laugh.y*outer, .42);
+      lineWidth = mix(lineWidth,mix(relax.z,laugh.z,joyLine),.31);
     }
-    float meeting = arc + .064*(upper+bottom-.10);
+    float arc = mix(resting,laughing,joyLine);
+    float rim = mix(bottom-.76,upper+.72,joyLine);
+    float meeting = arc + .28*clamp(rim-arc,-.32,.32);
     float lid = mix(mix(-.96+1.14*xx,upper,.30),meeting,shut);
     float lower = mix(mix(1.02-1.28*xx,bottom,.24)-.18*max(0.,squint),meeting,shut*shut);
     float span = max(0.,.80-xx);
@@ -95,18 +103,19 @@ vec3 petExpression(vec3 base, vec2 tex) {
     lower -= .12*span*sin(shut*3.14159);
     float corner = smoothstep(.78,.97,abs(p.x))*smoothstep(.07,.53,shut);
     float covered = max(max(softEdge(p.y-lid,aa),softEdge(lower-p.y,aa)),smoothstep(.90,.998,shut));
-    float taper = 1.-smoothstep(.47,.94,abs(p.x));
+    float taper = 1.-smoothstep(.53,1.01,abs(p.x));
     // Soft shadow below the brow and along the moving edge of the lid.
     float fold = exp(-10.*pow(abs(p.y-lid+.19),2.))*taper;
     float cheek = smoothstep(.08,.87,p.y);
     vec3 shade = socket.rgb*(1.-vec3(.06,.18,.19)*fold-.025*smoothstep(.12,.90,-p.y));
     shade = mix(shade,vec3(1.,.28,.24),(.047+.085*smile)*cheek);
-    float width = (lineWidth+.054*outer)*taper;
+    float width = (lineWidth+.047*outer)*sqrt(taper);
     float line = softEdge(abs(p.y-lid)-width,aa)*taper;
     if (!petCompact) {
-      float wing = softEdge(abs(p.y-lid+.86*(outer-.56))-.072,aa)*softEdge(abs(outer-.68)-.14,aa);
-      float tip = softEdge(abs(p.y-lid+.89*(outer-.64))-.05,aa)*softEdge(abs(outer-.76)-.12,aa);
-      line = max(line,max(wing,tip)*(1.-smoothstep(.60,.90,outer)));
+      float sweep = mix(.55,1.38,joyLine);
+      float wing = softEdge(abs(p.y-lid+sweep*(outer-.56))-.075,aa)*softEdge(abs(outer-.69)-.14,aa);
+      float tip = softEdge(abs(p.y-lid+(sweep+.24)*(outer-.69))-.057,aa)*softEdge(abs(outer-.80)-.12,aa);
+      line = max(line,max(wing,tip)*(1.-smoothstep(.72,.95,outer)));
     }
     float close = smoothstep(.0,.18,shut);
     base = mix(base,shade,smoothstep(.035,.88,socket.a)*max(covered,corner)*close);
@@ -116,9 +125,10 @@ vec3 petExpression(vec3 base, vec2 tex) {
   }
 
   float mood = max(max(max(smile,surprise),joy),max(max(petTension.x,petTension.w),length(petCorners)));
-  if ((petAuthored || mood>.001) && length(m)<max(1.65,petRadii.z/petRadii.x+.36)) {
+  if (mood>.001 && length(m)<max(1.65,petRadii.z/petRadii.x+.36)) {
     float rest = petRadii.z/petRadii.x;
     float halfWidth = mix(min(.68,rest),max(.58,min(.83,rest*.95)),smile);
+    halfWidth = max(halfWidth, .46*joy);
     halfWidth += .24*petTension.y;
     float roundLip = max(petTension.w, surprise);
     halfWidth = mix(halfWidth, max(.21,rest*.28), roundLip);
@@ -128,7 +138,7 @@ vec3 petExpression(vec3 base, vec2 tex) {
     float gap = (.67*joy+.27*surprise)*(1.-.67*petTension.z);
     float lip = mix((curve-.68)*.22*corner, .025, roundLip);
     float mid = lip+gap*.22*curve*(1.-surprise);
-    float thickness = .03+gap*.55*mix(pow(curve,.65),sqrt(curve),roundLip);
+    float thickness = .046+gap*.52*mix(pow(curve,.65),sqrt(curve),roundLip);
     float edge = max(abs(m.y-mid)-thickness,abs(m.x)-halfWidth);
     vec3 mouthSkin = skin;
     float sourceLip = -.13*min(1.,pow(abs(m.x)/rest,2.));
@@ -147,23 +157,20 @@ vec3 petExpression(vec3 base, vec2 tex) {
     vec3 colour = mix(base,mouthSkin,clean);
     vec3 interior = mix(vec3(.22,.026,.043),vec3(.98,.26,.27),
                        softEdge(length((m-vec2(.0,mid+gap*.65))*vec2(.69,1.))-gap*.44,aa));
+    if (petAuthored) {
+      // Transfer pigment from the two open mouths. Their pixel locations
+      // can differ from the rig, so keep the continuous fitted lip contour.
+      vec2 at = vec2(.52,.817)+vec2(x*.058,(m.y-mid)*.095);
+      vec3 happy = texture2D(petPaint,(vec2(2.,0.)+at)/vec2(3.,2.)).rgb;
+      vec3 roundMouth = texture2D(petPaint,(vec2(2.,1.)+at)/vec2(3.,2.)).rgb;
+      vec3 paint = mix(happy,roundMouth,roundLip);
+      interior = mix(interior,paint,.42*smoothstep(.05,.25,paint.r-paint.g));
+    }
     float teeth = smoothstep(.18,.66,petTension.x)*smoothstep(.07,.19,gap);
     interior = mix(interior,vec3(1.,.89,.82),teeth*softEdge(m.y-mid-.016,aa));
     vec3 lips = mix(ink,interior,softEdge(edge+.075,aa)*smoothstep(.09,.36,gap));
     colour = mix(colour,lips,softEdge(edge,aa*.76));
-    if (petAuthored) {
-      // Limit authored lip paint to pigment that differs from the
-      // surrounding portrait. Keep blush and the chin on the head.
-      vec2 at = vec2(.52,.817)+m*vec2(.12,.11);
-      vec3 painted = texture2D(petPaint,(petTile+at)/vec2(3.,2.)).rgb;
-      vec3 neutral = texture2D(petPaint,(petTile+vec2(.52,.724))/vec2(3.,2.)).rgb;
-      float change = smoothstep(.048,.21,length(neutral-painted));
-      painted *= 1.-.38*smoothstep(.13,.44,painted.r-painted.g)*step(petTile.y,.5)*step(petTile.x,1.5);
-      float lipMask = 1.-smoothstep(.70,.93,length(m*vec2(1.,1.44)));
-      base = mix(mix(base,mouthSkin,clean),painted,change*lipMask);
-    } else {
-      base = mix(base,colour,smoothstep(.0,.29,mood));
-    }
+    base = mix(base,colour,smoothstep(.0,.29,mood));
   }
   return base;
 }
@@ -227,7 +234,6 @@ export function blinkAt(time: number): number {
 }
 
 export async function bindFace(vrm: VRM, points: number[], paint?: ArrayBuffer, socket?: Texture) {
-  const tile = new Vector2()
   const portrait = paint && new Texture(await createImageBitmap(new Blob([paint], { type: 'image/png' })))
   if (portrait) {
     portrait.colorSpace = SRGBColorSpace
@@ -263,7 +269,7 @@ export async function bindFace(vrm: VRM, points: number[], paint?: ArrayBuffer, 
           petEyes: { value: new Vector4().fromArray(points) },
           petMouth: { value: new Vector2().fromArray(points, 4) },
           petRadii: { value: new Vector3().fromArray(points, 6) },
-          petTile: { value: tile }, petPaint: { value: portrait },
+          petPaint: { value: portrait },
           petMood: { value: mood }, petLids: { value: lids }, petGaze: { value: gaze }, petCompact: { value: compact },
           petBrow: { value: brow }, petSquint: { value: squint }, petCorners: { value: corners },
           petTension: { value: tension },
@@ -282,6 +288,8 @@ export async function bindFace(vrm: VRM, points: number[], paint?: ArrayBuffer, 
   })
   if (!attached.size) throw new Error('No generated front face material for these landmarks')
   const signals = new Map<string, (time: number) => number>()
+  const muscles = vrm.expressionManager
+  const sculpted = muscles?.getExpression('cheekPuff')
   function setMotion(motion?: VRMAnimation) {
     signals.clear()
     if (!motion) return
@@ -310,8 +318,9 @@ export async function bindFace(vrm: VRM, points: number[], paint?: ArrayBuffer, 
       const raise = .52*value('browInnerUp')+.6*value('browOuterUp'+side)-value('browDown'+side)
       brow.setComponent(i, tracked ? raise : .52*lift)
       squint.setComponent(i, value('eyeSquint'+side)-value('eyeWide'+side))
-      corners.setComponent(i, tracked && signals.has('mouthSmile'+side)
-        ? Math.max(reaction,value('mouthSmile'+side))-value('mouthFrown'+side) : smile)
+      const liftCorner = tracked && signals.has('mouthSmile'+side)
+        ? Math.max(reaction,value('mouthSmile'+side)) : smile
+      corners.setComponent(i, liftCorner-value('mouthFrown'+side))
     }
     tension.set(pair('mouthUpperUp'),pair('mouthStretch'),pair('mouthPress'),
       Math.max(value('mouthPucker'),value('mouthFunnel')))
@@ -322,9 +331,26 @@ export async function bindFace(vrm: VRM, points: number[], paint?: ArrayBuffer, 
         .069 * (pulse(t, 7.25, 8.9, .24) - surprise))
     }
     mood.set(smile, joy, surprise, lift)
-    if (portrait) {
-      const frame = surprise > .52 ? 5 : joy > .46 ? 2 : smile > .3 ? 1 : 0
-      tile.set(frame % 3, Math.floor(frame / 3))
+    if (muscles && sculpted) {
+      // Always drive every bound channel, including neutral on action exit.
+      // Each side uses the same timestamp as the pigment and aperture.
+      for (const [i,side] of ['Right','Left'].entries()) {
+        const closed = lids.getComponent(i)
+        muscles.setValue('blink'+side, closed)
+        muscles.setValue('eyeWide'+side, Math.max(surprise,value('eyeWide'+side))*(1-closed))
+        muscles.setValue('eyeSquint'+side, value('eyeSquint'+side)*(1-closed))
+        muscles.setValue('browOuterUp'+side, tracked ? value('browOuterUp'+side) : lift)
+        muscles.setValue('browDown'+side, value('browDown'+side))
+        muscles.setValue('cheekSquint'+side, Math.max(.55*smile,value('cheekSquint'+side)))
+        muscles.setValue('mouthSmile'+side, Math.max(0,corners.getComponent(i)))
+        muscles.setValue('mouthFrown'+side, Math.max(0,-corners.getComponent(i)))
+        for (const key of ['mouthDimple','noseSneer','jaw','mouthLowerDown']) {
+          muscles.setValue(key+side,value(key+side))
+        }
+      }
+      muscles.setValue('aa',joy*(1-.67*tension.z))
+      muscles.setValue('browInnerUp',tracked ? value('browInnerUp') : lift*.55)
+      for (const key of ['cheekPuff','mouthPucker','mouthFunnel','jawForward']) muscles.setValue(key,value(key))
     }
   }
   return { update, setMotion, dispose() {

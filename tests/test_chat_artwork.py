@@ -16,6 +16,69 @@ from petgen.sheet_rig import humanoid_skeleton
 
 
 class ChatArtworkTest(unittest.TestCase):
+    def test_new_artwork_needs_a_distinct_rear_reference(self):
+        from petgen.chat import run
+
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            image = root/'front.png'
+            Image.new('RGB', (96, 144), 'ivory').save(image)
+            clip = root/'motion.mp4'
+            clip.write_bytes(b'')
+            result = run(image, clip, workspace=root/'project')
+            self.assertEqual(result, {'status': 'needs_back', 'required': ['back']})
+            with self.assertRaisesRegex(ValueError, 'separate rear'):
+                run(image, clip, back=image, workspace=root/'project')
+
+    def test_outer_cloth_keeps_source_colours_and_excludes_surroundings(self):
+        with TemporaryDirectory() as temp:
+            file = Path(temp)/'rear.png'
+            pixels = np.full((120, 100, 3), 255, dtype=np.uint8)
+            pixels[10:110, 20:80] = [30, 70, 90]
+            pixels[39:62, 33:47] = 255
+            pixels[43, 47] = [227, 68, 21]
+            Image.fromarray(pixels).save(file)
+            isolated = sheet_model.outer_texture(file)
+            self.assertEqual(isolated.shape, (100, 60, 4))
+            self.assertEqual(isolated[30, 18].tolist(), [255]*4)
+            region = [[30, 12], [70, 12], [55, 90], [45, 90]]
+            cloth = sheet_model.outer_texture(file, region)
+            self.assertEqual(cloth[31, 17].tolist(), [227, 68, 21, 255])
+            self.assertEqual(cloth[-1, 0, 3], 0)
+            # When a fold exposes the lining between two visible strips,
+            # no triangle may interpolate across the gap into the lining.
+            cloth[46:, 15:22, 3] = 0
+            chart = sheet_model.outer_chart(cloth)
+            self.assertTrue(np.all(chart[:, :, 3] == 255))
+            self.assertTrue(np.any(np.all(chart[:, :, :3] == [227, 68, 21], axis=2)))
+            with self.assertRaisesRegex(ValueError, 'rear reference'):
+                sheet_model.outer_texture(file, [[-1, 0], [2, 0], [1, 6]])
+
+    def test_refined_face_stays_closed_and_has_independent_muscle_fields(self):
+        from petgen.image_volume import build_layer_volume
+        from petgen.sheet_expression import expression_offsets
+
+        y,x = np.indices((120,160))
+        tile = np.full((120,160,4),255,np.uint8)
+        tile[:,:,3] = 255*(((x-80)/72)**2+((y-60)/56)**2<1.)
+        layer = build_layer_volume(tile,0.,.25,sample_step=3.,detail=(x<79)&(y>45))
+        faces = layer['triangles']
+        directed = np.vstack([faces[:,[0,1]],faces[:,[1,2]],faces[:,[2,0]]])
+        edges,counts = np.unique(np.sort(directed,axis=1),axis=0,return_counts=True)
+        self.assertTrue((counts==2).all())
+        self.assertEqual(len(np.unique(directed,axis=0)), 2*len(edges))
+        uv = layer['uv']*[160,120]
+        fields = expression_offsets(layer,uv,[51,61,109,61,80,88,18,14,9],np.ones(2))
+        self.assertGreater(fields['cheekPuff'][:,2].max(), 0.)
+        self.assertGreater(fields['aa'][:,1].max(), 0.)
+        self.assertLess(fields['mouthSmileRight'][:,1].min(), 0.)
+        self.assertTrue(fields['blinkRight'][uv[:,0]<80].any())
+        self.assertFalse(fields['blinkRight'][uv[:,0]>80].any())
+        unpainted = np.setdiff1d(np.arange(len(uv)),faces[layer['face_material']==0])
+        for delta in fields.values():
+            self.assertTrue(np.isfinite(delta).all())
+            self.assertFalse(delta[unpainted].any())
+
     def test_reference_lengths_follow_the_body_below_the_stylized_chin(self):
         def pose(knee, wrist):
             points = {}
@@ -75,10 +138,13 @@ class ChatArtworkTest(unittest.TestCase):
             Image.fromarray(pixels).save(root/'parts.png')
             Image.new('RGB', (64, 64), 'blue').save(root/'portrait.png')
             src = project.import_reference(original, root/'portrait.png')
+            Image.new('RGBA', (50, 100), 'ivory').save(root/'outer.png')
+            outer = project.import_reference(original, root/'outer.png')
             item = project.import_reference(original, root/'parts.png', role='surface', origin='generated',
-                                            references=[src['id']], receipt='chat-cutouts-v1')
+                                            references=[src['id'],outer['id']], receipt='chat-cutouts-v1')
             (original/'renders'/'one').mkdir(parents=True)
-            base = sheet_model.register(original/item['path'], original/'renders'/'one'/'parts.json')
+            base = sheet_model.register(original/item['path'], original/'renders'/'one'/'parts.json',
+                                        outer=original/outer['path'])
             prefs = dict(body='humanoid', revision='one', sheet=item['id'], proportions=[.34, .76, .64],
                          face=[35, 76, 85, 76, 60, 99, 14, 11, 8])
             project.write_json(original/'chat.json', prefs)
@@ -112,6 +178,8 @@ class ChatArtworkTest(unittest.TestCase):
             self.assertEqual(new['hair']['placement'], old['hair']['placement'])
             self.assertTrue(Path(result['front']).is_file())
             self.assertNotEqual(new['head']['png'], new['outfit']['png'])
+            for name in ('head', 'hair'):
+                self.assertEqual(project.sha256(Path(new[name]['outerPng'])), outer['sha256'])
             for side in ('left', 'right'):
                 self.assertEqual(new[side+'Palm']['handForm'], old[side+'Palm']['handForm'])
                 self.assertLess(new[side+'Arm']['wristShift'], -5.)

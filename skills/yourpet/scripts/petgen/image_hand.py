@@ -77,7 +77,7 @@ def build_hand(form, rest, footprint):
     wrist, along, across, normal_axis, width = _basis(form, rest)
     articulated = form.get('articulated', False)
 
-    step = .028 if articulated else .026
+    step = .021 if articulated else .026
     lower = np.array([-.77, -.38, -.34])
     axes = [np.arange(a, b, step) for a, b in zip(lower, [.95, 1.14, .35])]
     x, y, z = np.meshgrid(*axes, indexing='ij')
@@ -89,8 +89,13 @@ def build_hand(form, rest, footprint):
     def finger(x0, y0, x1, y1, rx, rz):
         dx, dy = x1-x0, y1-y0
         t = np.clip(((x-x0)*dx + (y-y0)*dy)/(dx*dx+dy*dy), 0., 1.)
+        if articulated:
+            # Round both knuckles and taper the distal phalanx into the pad.
+            knuckle = np.exp(-((t-.48)/.095)**2)+np.exp(-((t-.83)/.075)**2)
+            rx = rx*(1.+.055*knuckle-.105*t)
+            rz = rz*(1.+.078*knuckle-.074*t)
         return (np.sqrt(((x-x0-t*dx)/rx)**2 + ((y-y0-t*dy)/(.72*rx))**2
-                        + ((z-.025*t)/rz)**2) - 1.) * min(rx, rz)
+                        + ((z-.025*t)/rz)**2) - 1.) * np.minimum(rx, rz)
     cuff = oval(0., 0., 0., .325, .25, .24) if articulated else oval(-.02, .018, 0., .26, .32, .125)
     field = join(oval(0., .33, 0., .47, .34, .155), cuff, .06)
     for _, lateral, finish, spread in FINGERS:

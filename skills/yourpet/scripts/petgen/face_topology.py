@@ -107,6 +107,14 @@ def eyelids(tile, landmarks):
         bridge = (x<-.85)&(x>-1.48)&(y>.35)&(y<.92)
         skin = np.median(patch[bridge],axis=0) if bridge.any() else np.median(patch,axis=(0,1))
         eye,foreground = _socket(patch, x, y, skin)
+        # A black upper lash crossing a dark fringe can be assigned to
+        # the fringe by the colour cut. Trace only ink touching the eye
+        # below the brow, in the sloping band over the iris.
+        lash = (abs(x)<1.03) & (y> -1.24+.24*x*x) & (y<-.30)
+        lash &= patch.mean(axis=2) < .45*skin.mean()
+        stripes, n = label(lash, structure=np.ones((3,3)))
+        touching = np.bincount(stripes[eye],minlength=n+1)
+        eye |= (stripes>0) & (touching[stripes] > .09*w)
         # Borrow only nearby skin shading. Exclude the hair, lash ink and
         # lens rims that touch the socket, even where they have no clear gap.
         dist = np.linalg.norm(patch-skin, axis=2)
@@ -124,7 +132,7 @@ def eyelids(tile, landmarks):
         # Reconstruct the temple behind protruding outer lashes. Follow
         # the side lock from the cheek, keeping its ink edge continuous.
         rim = (x>.86) & (x<1.44) & (dist>81.) & ~white
-        low = rim & (y>.53) & (y<.82)
+        low = rim & (y>.66) & (y<.95)
         if low.any():
             # Interpolate in the eye's frame, including tilted faces.
             # A straight vertical fill can cut off a curved frame or curl.
@@ -142,12 +150,18 @@ def eyelids(tile, landmarks):
                 curve = (1.-t)*above+t*below+4*t*(1.-t)*(.06+.30*max(0.,below-above))
                 across = x-curve
                 band = np.clip((.92-abs(y+.06))*3.2,0.,1.)
+                # The lash can project beyond the temple onto a light lock.
+                # Include this tapered tip without erasing the entire lock.
+                tip = (x>1.) & (x<1.51) & (abs(y)<.47) & (patch.mean(axis=2)<skin.mean()*.51)
                 hide = np.clip((.38-across)*5.,0.,1.)*np.clip((x-.64)*4.,0.,1.)
+                hide = np.maximum(hide, gaussian_filter(tip.astype(float),.68)*1.35).clip(0.,1.)
                 edge = np.maximum(edge,band*hide)
-                swatch = patch[low & (x>=below-.02) & (x<below+.20)]
+                # Sample both sides of the contour below the eyelashes.
+                # Sampling only the dark boundary leaves a solid bar.
+                swatch = patch[(y>.66) & (y<.95) & (x>=below-.02) & (x<below+.47)]
                 if len(swatch):
-                    dark,light = np.percentile(swatch,[8,79],axis=0)
-                    lock = dark + (light-dark)*np.clip((across-.012)*w*.34,0.,1.)[:,:,None]
+                    dark,light = np.percentile(swatch,[5,72],axis=0)
+                    lock = dark + (light-dark)*np.clip(across*w*.48,0.,1.)[:,:,None]
                     alpha = np.clip(across*w*.69+.48,0.,1.)*np.clip((x-.66)*5.,0.,1.)
                     shade += (lock-shade)*alpha[:,:,None]
         edge = gaussian_filter(edge,.50)

@@ -20,7 +20,12 @@ def parser():
     chat.add_argument('--image', type=Path, required=True, help='Front reference')
     chat.add_argument('--back', type=Path, help='Back reference of the same character and outfit')
     chat.add_argument('--side', type=Path, help='Full profile reference, facing either way')
+    layer = chat.add_mutually_exclusive_group()
+    layer.add_argument('--outer-layer', type=Path, help='Isolated back of a lined hood or veil, from crown to hem')
+    layer.add_argument('--outer-region', type=Path, help='JSON polygon of visible outer fabric in the rear reference')
     chat.add_argument('--video', type=Path, required=True)
+    chat.add_argument('--private-report', type=Path,
+                      help='Write the full result to a local JSON file and print only progress during production')
     chat.add_argument('--workspace', type=Path, help='Defaults to a private directory for these attachments')
     chat.add_argument('--body', choices=('humanoid', 'compact'), help='Use compact for a single head and torso silhouette')
     chat.add_argument('--sheet', type=Path, help='Reviewed cutouts produced by the image tool')
@@ -249,7 +254,8 @@ def parser():
 def dispatch(args):
     if args.command == 'from-chat':
         from .chat import run
-        return run(args.image, args.video, back=args.back, side=args.side,
+        return run(args.image, args.video, back=args.back, side=args.side, outer=args.outer_layer,
+                   region=args.outer_region,
                    workspace=args.workspace, sheet=args.sheet, profiles=args.profiles,
                    body=args.body, face=args.face, expressions=args.expressions, proportions=args.proportions,
                    actor=args.actor_track_id, selection=args.selection, outfit_of=args.outfit_of, rig_of=args.rig_of)
@@ -422,6 +428,12 @@ def main(argv=None):
                 stack.enter_context(project_write_lock(project.DATA_ROOT, lock_name='.native-host.lock',
                                                        activity='the native Codex host'))
             result = dispatch(args)
+            if args.command == 'from-chat' and args.private_report:
+                project.write_json(args.private_report, result)
+                # A render still needs visual review, including any retries.
+                # Keep the working files and the artwork instructions local.
+                if result['status'] != 'needs_back':
+                    result = {'status': 'working'}
     except (ValueError, OSError, KeyError, RuntimeError) as error:
         print(f'{args.command} failed: {error}', file=sys.stderr)
         return 1

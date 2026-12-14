@@ -82,7 +82,8 @@ def _previous_artwork(projects, image_id, body, angles=None):
         views = saved.get('sourceViews', {})
         if {k: refs[v]['sha256'] for k, v in views.items()} != (angles or {}):
             continue
-        if sheet['toolReceipt'] != 'chat-cutouts-v1' or not sheet['references'] or sheet['references'][1:] != list(views.values()):
+        if (sheet['toolReceipt'] != 'chat-cutouts-v1' or not sheet['references']
+                or sheet['references'][1:] != list(dict.fromkeys(views.values()))):
             continue
         source = refs[sheet['references'][0]]
         if source['role'] != 'character' or source['sha256'] != image_id:
@@ -100,15 +101,18 @@ def _previous_artwork(projects, image_id, body, angles=None):
     return design
 
 
-def run(image, video, *, back=None, side=None, workspace=None, sheet=None, profiles=None, body=None, face=None, expressions=None,
+def run(image, video, *, back=None, side=None, outer=None, region=None, workspace=None, sheet=None,
+        profiles=None, body=None, face=None, expressions=None,
         proportions=None, actor=None, selection=None, outfit_of=None, rig_of=None):
     from .motion_reference import analyze_project_motion
     from . import wardrobe
 
     image_id = project.sha256(image)
     video_id = project.sha256(video)
-    supplied = {k: v for k, v in [('back', back), ('side', side)] if v}
+    supplied = {k: v for k, v in [('back', back), ('side', side), ('outer', outer), ('region', region)] if v}
     angles = {k: project.sha256(v) for k, v in supplied.items()}
+    if angles.get('back') == image_id:
+        raise ValueError('Use a separate rear view of the same character and outfit for --back')
     key = image_id[:16] + '-' + video_id[:16]
     key += ''.join('-'+k[0]+v[:16] for k, v in angles.items())
     base = wardrobe.character(outfit_of) if outfit_of else None
@@ -148,6 +152,10 @@ def run(image, video, *, back=None, side=None, workspace=None, sheet=None, profi
             angles = stored
         elif angles and saved:
             raise ValueError('Choose a fresh workspace when adding character views')
+        # A manually supplied, reviewed atlas already contains its rear views.
+        # Never commission a new rear painting from just a front or profile.
+        if 'back' not in angles and ('outer' in angles or 'region' in angles or not (sheet or saved.get('sheet'))):
+            return dict(status='needs_back', required=['back'])
         for kind, digest in (('character', image_id), ('motion', video_id)):
             if any(r['role'] == kind and r['origin'] in ('uploaded', 'linked')
                    and r['id'] not in views.values() and r['sha256'] != digest
@@ -158,11 +166,14 @@ def run(image, video, *, back=None, side=None, workspace=None, sheet=None, profi
         context = dict(workspace=str(root), image=str(root/art['path']), video=str(root/clip['path']))
         if supplied and not views:
             for angle, path in supplied.items():
-                view = project.import_reference(root, path, role='character')
+                view = project.import_reference(root, path, role='descriptor' if angle == 'region' else 'character')
                 views[angle] = view['id']
                 refs[view['id']] = view
-        sources = [art['id'], *views.values()]
+        sources = list(dict.fromkeys([art['id'], *views.values()]))
         context['views'] = dict(front=context['image'], **{k: str(root/refs[v]['path']) for k, v in views.items()})
+        if 'region' in views:
+            context['outerRegion'] = json.loads(Path(context['views'].pop('region')).read_bytes())
+            context['views']['outer'] = context['views']['back']
         if base and not identity:
             identity = wardrobe.freeze(root, base)
         if not saved and (views or identity or rig):
@@ -203,6 +214,8 @@ def run(image, video, *, back=None, side=None, workspace=None, sheet=None, profi
                 context['artworkFrom'] = str(folder)
         body = body or saved.get('body', 'humanoid')
         context['body'] = body
+        if 'outer' in context['views'] and (identity or body == 'compact'):
+            raise ValueError('A separate outer layer needs a humanoid head and a full cutout sheet')
         if profiles and body != 'humanoid':
             raise ValueError('The four side views need a humanoid sheet')
         if saved.get('analysis') == project.sha256(result) and actor is None and selection is None:
@@ -241,7 +254,12 @@ def run(image, video, *, back=None, side=None, workspace=None, sheet=None, profi
                         chin = proportions[0]
                     context['skeleton'] = dict(height=1000, chin=chin, joints=humanoid_skeleton(chin, standing))
                 context['profilePrompt'] = (instruction.parent/'chat-profiles.md').read_text('utf8')
-            return dict(status='needs_artwork', prompt=instruction.read_text('utf8'), **context)
+            prompt = instruction.read_text('utf8')
+            if 'outer' in context['views']:
+                prompt += ('\nThe supplied outer layer covers the hair. In the second top cell paint only '
+                           'its continuous inner lining from crown to hem, following the outline of the '
+                           'outer layer. The exterior comes directly from the separate rear texture.')
+            return dict(status='needs_artwork', prompt=prompt, **context)
         context['sheet'] = str(root/texture['path'])
         if profiles:
             sides = project.import_reference(root, profiles, role='surface', origin='generated',
@@ -312,7 +330,7 @@ def render(root, observations, context, actor, mapping, identity=None, rig=None)
         if context['proportionsSource'] is None:
             from .sheet_proportions import estimate
             values, source, standing = estimate(context['image'], context['sheet'], layout, compact,
-                                                character=identity and identity['proportions'])
+                                                character=identity and identity['proportions'], lined='outer' in context['views'])
             if rig:
                 prior, hem, tip = values
                 chin = rig['chin']
@@ -331,6 +349,7 @@ def render(root, observations, context, actor, mapping, identity=None, rig=None)
                 sections = view_sections(context['views'], proportions[0] if proportions else .34)
                 context['viewFit'] = 'measured' if sections else 'artwork'
             parts = sheet_model.register(context['sheet'], recipe, layout=layout, profiles=context['profiles'], standing=standing,
+                                         outer=context['views'].get('outer'), region=context.get('outerRegion'),
                                          identity=identity, workspace=root, sections=sections, rig=rig,
                                          **dict(zip(('chin','hem','hair'), proportions)))
         if context['face'] is None:

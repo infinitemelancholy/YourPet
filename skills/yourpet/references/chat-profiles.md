@@ -7,4 +7,4 @@ Draw a square transparent PNG with four independent cutouts in two rows of two. 
 - Lower left. Draw one straight vertical arm seen from the outside with the complete sleeve from shoulder down to the wrist. End at the cuff or bare wrist. Leave out the hand and fingers.
 - Lower right. Draw one unbent leg from the upper thigh down to the shoe. Include the original sock, fastenings, heel and sole. The toe points left.
 
-Keep all four pieces fully visible. Place one connected piece in each cell. Use the same design as the reference even where the view changes.
+Keep all four pieces fully visible. Place one connected piece in each cell. At the rear edge, match the corresponding height and colour in the rear reference. Follow the side view where the lining meets the outer layer. Keep front decorations off the back.

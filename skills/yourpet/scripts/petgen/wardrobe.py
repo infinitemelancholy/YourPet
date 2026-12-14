@@ -33,7 +33,8 @@ def rig_template(workspace):
 
 def freeze(root, base):
     """Import the shared art so removing an old project cannot break a new outfit."""
-    sources = [project.import_reference(root, path, role='source')['id'] for path in base['sources']]
+    copies = {path: project.import_reference(root, path, role='source') for path in base['sources']}
+    sources = [item['id'] for item in copies.values()]
     sheet = project.import_reference(root, base['sheet'], role='surface', origin='generated',
                                      receipt='chat-cutouts-v1', references=sources)
     inputs = {'sheet': sheet['path']}
@@ -43,11 +44,16 @@ def freeze(root, base):
                                             receipt=receipt, references=[sheet['id']])
             inputs[key] = item['path']
     parts = [{k: v for k, v in p.items() if k not in ('png', 'sidePng')} for p in base['parts']]
+    for part in parts:
+        if 'outerPng' in part:
+            from pathlib import Path
+            part['outerPng'] = copies[Path(part['outerPng'])]['path']
     return dict(revision=base['revision'], face=base['face'], proportions=base['proportions'],
                 joints=base['joints'], imageSize=base['imageSize'], parts=parts, **inputs)
 
 
 def shared_parts(root, identity):
     return {p['id']: dict(p, png=str(root / identity['sheet']),
+                          **({'outerPng': str(root / p['outerPng'])} if 'outerPng' in p else {}),
                           **({'sidePng': str(root / identity['profiles'])} if 'sideCrop' in p else {}))
             for p in identity['parts']}

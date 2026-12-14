@@ -9,6 +9,51 @@ from .project import write_json
 from .sheet_rig import humanoid_skeleton
 
 
+def outer_texture(reference, region=None):
+    """Preserve the uploaded pixels on the outside of a lined garment."""
+    from PIL import ImageOps
+    from scipy.ndimage import binary_fill_holes
+
+    with Image.open(reference) as image:
+        cloth = np.array(ImageOps.exif_transpose(image).convert('RGBA'))
+    if region is not None:
+        import cv2
+        outline = np.asarray(region, dtype=float)
+        if (outline.ndim != 2 or outline.shape[1] != 2 or len(outline) < 3
+                or not ((outline >= 0) & (outline < cloth.shape[1::-1])).all()):
+            raise ValueError('Use at least three [x, y] points inside the rear reference')
+        mask = np.zeros(cloth.shape[:2], dtype=np.uint8)
+        cv2.fillPoly(mask, [outline.astype(np.int32)], 255)
+        cloth[:, :, 3] &= mask
+    elif cloth[:, :, 3].min() == 255:
+        # The exterior can also be photographed alone on a plain backdrop.
+        # Only remove background connected to the frame, preserving white
+        # embroidery and other details inside the outline.
+        rgb = cloth[:, :, :3]
+        border = np.vstack((rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]))
+        delta = np.max(np.abs(rgb - np.median(border, axis=0)), axis=2)
+        mask = binary_fill_holes(delta > 12)
+        if mask[0].any() or mask[-1].any() or mask[:, 0].any() or mask[:, -1].any():
+            raise ValueError('Supply the isolated outer layer with transparency or a plain border')
+        cloth[:, :, 3] = mask.astype(np.uint8)*255
+    y, x = np.where(cloth[:, :, 3] >= 128)
+    if not len(y):
+        raise ValueError('The outer layer has no visible cloth')
+    return cloth[y.min():y.max()+1, x.min():x.max()+1]
+
+
+def outer_chart(cloth):
+    """Unwrap each visible row before interpolation across triangle interiors."""
+    mask = cloth[:, :, 3] >= 128
+    counts = mask.sum(axis=1)
+    counts = counts[counts > 0]
+    ends = counts.cumsum()
+    # Folded hems can expose the lining between two visible runs. Keep
+    # every sample inside the selected fabric, including triangle interiors.
+    samples = np.linspace(ends-counts, ends-1, mask.shape[1], axis=1).round().astype(int)
+    return cloth[mask][samples]
+
+
 def cutouts(sheet, top_count=4, bottom_count=4, *, optional_head=False):
     with Image.open(sheet) as image:
         if 'A' not in image.getbands():
@@ -40,7 +85,7 @@ def cutouts(sheet, top_count=4, bottom_count=4, *, optional_head=False):
 
 
 def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None, profiles=None, standing=None,
-             identity=None, workspace=None, sections=None, rig=None):
+             identity=None, workspace=None, sections=None, rig=None, outer=None, region=None):
     """Use normalized top-to-sole landmarks, independent of the sheet's cell sizes."""
     if not (.21 <= chin <= .47 and chin + .16 <= hem <= .99 and .15 <= hair <= 1.):
         raise ValueError('Check the normalized chin, garment hem and hair-tip landmarks')
@@ -205,6 +250,8 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None, profile
     head_height = scale*span(head)
     hair_height = hair*1000 - offset
     long_hair = hair > chin
+    if outer and not long_hair:
+        raise ValueError('Set the tip of the lined layer below the chin in --proportions')
     rear_head = locks
     nape = None
     if long_hair:
@@ -254,6 +301,11 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None, profile
         chart = dict(crop=rear_head, top=offset, height=hair_height*(nape[1] if nape else fraction),
                      center=[center, skull['centerDepth']*1000])
         strands['crown'] = skull['crown'] = chart
+        if outer:
+            chart['fullHeight'] = hair_height
+            strands['outerPng'] = skull['outerPng'] = str(Path(outer).resolve())
+            if region is not None:
+                strands['outerRegion'] = skull['outerRegion'] = region
     recipe = dict(front=str(sheet), imageSize=list(mask.shape[::-1]), heightPixels=1000,
                   groundY=1000, joints=joints, parts=parts)
     write_json(output, recipe)
@@ -445,7 +497,7 @@ def _shade_rim(region, tile, part, height):
                   side_rgba=chart, classified_views=True)
 
 
-def volume(atlas, part, height, rest=None, relief=None, side_atlas=None, features=None):
+def volume(atlas, part, height, rest=None, relief=None, side_atlas=None, features=None, owners=None, outer=None):
     from scipy.ndimage import distance_transform_edt
     from .image_volume import build_layer_volume, _normals
 
@@ -459,9 +511,27 @@ def volume(atlas, part, height, rest=None, relief=None, side_atlas=None, feature
     # Budget triangles in model space. A skirt or a long lock can cover
     # twice the height of an arm even if both fill an identical atlas cell.
     samples = np.clip(max(w, h)*.32, 104., 156.)
+    detail = None
+    if owners is not None:
+        # Resolve narrow cuts between materials as well as the silhouette.
+        # The extra vertices take part in the profile fit and skin binding.
+        from scipy.ndimage import maximum_filter, minimum_filter
+        step = max(tile.shape[:2])/samples
+        size = max(3, 2*int(.5*step)+1)
+        detail = maximum_filter(owners, size) != minimum_filter(owners, size)
+        if part['id'] == 'head' and features:
+            lx, ly, rx, ry, mx, my, ex, ey, lip = features
+            iy,ix = np.ogrid[:len(tile),:tile.shape[1]]
+            for cx,cy in ((lx,ly),(rx,ry)):
+                detail |= ((ix-cx)/ex)**2+((iy-cy)/ey)**2 < 1.45
+            detail |= ((ix-mx)/(lip+ex*.35))**2+((iy-my)/ey)**2 < 1.
+        if part['id'].endswith(('Leg','Arm')):
+            rows = y+(np.arange(len(tile))+.5)*h/len(tile)
+            for joint in part['bones'][1:]:
+                detail |= (abs(rows-rest[joint][1])<h*.055)[:,None]
     region = build_layer_volume(tile, part['centerDepth'], part['thickness'],
                                 sample_step=max(1., max(tile.shape[:2])/samples),
-                                depth_profile=part.get('depthProfile'), back_rgba=tile)
+                                depth_profile=part.get('depthProfile'), back_rgba=tile, detail=detail)
     # Each registered cell denotes one connected part. Thin ink bridges
     # can vanish on the mesh grid and leave floating triangles in a turn.
     from scipy.sparse import coo_matrix
@@ -566,6 +636,9 @@ def volume(atlas, part, height, rest=None, relief=None, side_atlas=None, feature
         uv = region['uv']*tile.shape[1::-1]-.5
         height_field = map_coordinates(relief,uv[:,::-1].T,order=1,mode='nearest')
         weight = np.clip((pos[:,2]/height-part['centerDepth'])/part['thickness']*3.,-1.,1.)
+        if outer is not None:
+            # The face and lining relief belongs only to the inside.
+            weight = np.maximum(0., weight)
         pos[:,2] += weight*height_field*min(.006*height,.018*w)
     region['normals'] = _normals(pos, region['triangles'])
     region['fit_to_front'] = False
@@ -598,9 +671,34 @@ def volume(atlas, part, height, rest=None, relief=None, side_atlas=None, feature
             region['face_material'][attachment] = 0
     if 'crown' in part:
         _crown_uv(region, atlas, part)
+        if outer is not None:
+            # The lining faces the wearer. Register the other side by
+            # fractional width at each row, using one chart for both
+            # the covered skull and the part hanging from the nape.
+            crown = part['crown']
+            px, py, pz = pos.T
+            cx, cz = crown['center']
+            longitude = np.arctan2(px-cx, cz-pz)
+            around = np.clip(.5-.25*longitude, .02, .98)
+            v = np.clip((py-crown['top'])/crown['fullHeight'], 0., 1.)
+            # The outer material continues across the covered crown.
+            upper = ((py-crown['top'] < .06*crown['height'])
+                     & (pz-cz < .11*crown['height']))
+            region['face_material'][upper[region['triangles']].all(axis=1)] = 1
+            if part['id'] == 'hair':
+                mask = tile[:, :, 3] >= 128
+                row = region['uv'][:, 1]*len(mask)-.5
+                left = np.interp(row, np.arange(len(mask)), mask.argmax(axis=1))
+                right = np.interp(row, np.arange(len(mask)), mask.shape[1]-1-mask[:, ::-1].argmax(axis=1))
+                across = (right-region['uv'][:, 0]*mask.shape[1]+.5)/np.maximum(1., right-left)
+                blend = np.clip(((py-crown['top'])/crown['height']-.65)/.35, 0., 1.)
+                around += blend*(np.clip(across, .02, .98)-around)
+                region['face_material'][region['face_material'] == 2] = 1
+            region['back_uv'] = np.column_stack((around, v))
+            region['back_rgba'] = outer
     elif lateral is None and (part['id'].endswith(('Arm', 'Leg')) or part['id'] == 'hair'):
         _shade_rim(region, tile, part, height)
-    if part['id'] == 'head':
+    if part['id'] == 'head' and outer is None:
         # Above the crown, the rear painting can depict a different
         # ornament. Keep thin projecting details on their own paint.
         fringe = (factor < .68) & (region['uv'][:, 1] < .35)

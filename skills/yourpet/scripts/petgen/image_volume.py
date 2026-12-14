@@ -11,7 +11,28 @@ def _retained_shape(alpha, minimum_area):
     return counts[labels] >= minimum_area
 
 
-def _mesh_chart(mask, sample_step):
+def _refine_chart(grid, triangles, field, samples, step, detail):
+    """Split edges before clipping. Both incident triangles share one exact sample."""
+    marked = (abs(samples) < step) | (map_coordinates(
+        detail, (grid[:, 1], grid[:, 0]), order=0, mode='nearest') > 0)
+    hits = marked[triangles]
+    count = hits.sum(axis=1)
+    # With one marked corner, split its two adjacent sides. With two
+    # or more, every edge needs a midpoint. Preserve cyclic winding.
+    partial = count == 1
+    corner = hits[partial].argmax(axis=1)
+    a,b,c = np.take_along_axis(triangles[partial], (corner[:,None]+np.arange(3))%3, axis=1).T
+    i,j,k = triangles[count >= 2].T
+    edges = np.stack((np.r_[a,c,i,j,k], np.r_[b,a,j,k,i]), axis=1)
+    unique, inverse = np.unique(np.sort(edges,axis=1), axis=0, return_inverse=True)
+    u,v,p,q,r = np.split(inverse.ravel()+len(grid), [len(a),2*len(a),2*len(a)+len(i),2*len(a)+2*len(i)])
+    mid = grid[unique].mean(axis=1)
+    values = map_coordinates(field, (mid[:,1]+1, mid[:,0]+1), order=1)
+    children = np.column_stack((np.r_[a,u,u,i,p,r,p], np.r_[u,b,c,p,j,q,q], np.r_[v,c,v,r,q,k,r]))
+    return np.vstack((grid, mid)), np.vstack((triangles[count == 0], children)), np.r_[samples, values]
+
+
+def _mesh_chart(mask, sample_step, detail=None):
     padded = np.pad(mask, 1)
     field = distance_transform_edt(padded) - distance_transform_edt(~padded)
     inside_y, inside_x = np.where(mask)
@@ -41,6 +62,10 @@ def _mesh_chart(mask, sample_step):
         alternate[:, [0, 1, 3]], alternate[:, [1, 2, 3]],
     ))
 
+    if detail is not None and sample_step >= 1.5:
+        grid, triangles, samples = _refine_chart(grid, triangles, field, samples, sample_step, detail)
+        samples[np.abs(samples) < 1e-7] = -1e-3
+        positive = samples > 0
     inside = positive[triangles]
     faces = triangles[inside.all(axis=1)].tolist()
     clipped_points = []
@@ -123,7 +148,7 @@ def _side_depth(side_mask, origin_x, xy, distance, front_field):
 def build_layer_volume(
     rgba, center_depth, thickness, *, back_rgba=None, sample_step=2.0,
     front_fraction=0.5, depth_profile=None, min_island_area=4,
-    side_rgba=None, side_origin_x=None,
+    side_rgba=None, side_origin_x=None, detail=None,
 ):
     """Build a rounded volume in the layer's full-image coordinate system.
 
@@ -171,7 +196,7 @@ def build_layer_volume(
     if not mask.any():
         raise ValueError("The image layer has no opaque connected region")
 
-    xy, front_faces, rim, distance, field = _mesh_chart(mask, sample_step)
+    xy, front_faces, rim, distance, field = _mesh_chart(mask, sample_step, detail)
     height, width = mask.shape
     radius = field.max()
     footprint = 2 * max(1, int(np.ceil(radius * .6))) + 1

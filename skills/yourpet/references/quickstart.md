@@ -36,7 +36,11 @@ $request = python $pet from-chat @pair | ConvertFrom-Json
 $request.status
 ```
 
-Use `--image` for the front view. Omit `--back` or `--side` for missing angles. The `views` field lists the original references. With a usable standing profile, `viewFit` reports `measured` for a new humanoid. The model uses silhouette widths for skull depth and the curve of long hair over clothing. When the figure cannot be isolated, `artwork` means the generated cutouts supply the shape. Check both profiles before activation.
+Use `--image` for the front and `--back` for the rear of the same outfit. If the rear is missing, `needs_back` asks for that view before creating new artwork. A reviewed `--sheet` can supply its own rear views. For a lined veil or hood, pass the isolated rear exterior as `--outer-layer` alongside `--back`. Use transparency or a plain background. The texture comes directly from the isolated image.
+
+For a garment in a scene, use `--outer-region outline.json` instead of `--outer-layer`. Codex traces the visible exterior on the rear view. The file is a JSON array of at least three `[x, y]` points in pixel coordinates, starting from the upper left of the upright image. The player uses the same rear texture for the covered head and the hanging cloth.
+
+The `views` field lists the original references. With a usable standing profile, `viewFit` reports `measured` for a new humanoid. The model uses silhouette widths for skull depth and the curve of long hair over clothing. When the figure cannot be isolated, `artwork` means the generated cutouts supply the shape. Check both profiles before activation.
 
 | Status | Next step |
 | --- | --- |

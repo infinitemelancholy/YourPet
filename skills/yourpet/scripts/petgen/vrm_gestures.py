@@ -7,8 +7,9 @@ from scipy.spatial.transform import Rotation
 PRESETS = ('blinkLeft', 'blinkRight', 'aa', 'happy', 'surprised', 'lookLeft', 'lookRight', 'lookUp', 'lookDown')
 DETAILS = tuple(feature+side for feature in (
     'browDown', 'browOuterUp', 'eyeSquint', 'eyeWide', 'mouthSmile', 'mouthFrown',
-    'mouthUpperUp', 'mouthStretch', 'mouthPress') for side in ('Left', 'Right')) + (
-    'browInnerUp', 'mouthPucker', 'mouthFunnel')
+    'mouthUpperUp', 'mouthStretch', 'mouthPress', 'cheekSquint', 'noseSneer', 'jaw',
+    'mouthLowerDown', 'mouthDimple') for side in ('Left', 'Right')) + (
+    'browInnerUp', 'mouthPucker', 'mouthFunnel', 'cheekPuff', 'jawForward')
 EXPRESSIONS = PRESETS + DETAILS
 
 

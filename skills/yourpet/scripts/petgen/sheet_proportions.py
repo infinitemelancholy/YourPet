@@ -218,7 +218,7 @@ def _hair(chin, pieces, tip):
     return float(np.clip(chin*face/crown, chin, 1.))
 
 
-def estimate(reference, sheet, layout, compact, character=None):
+def estimate(reference, sheet, layout, compact, character=None, *, lined=False):
     """Measure a standing reference. A portrait still supplies hair via the cutouts."""
     mask, boxes = layout
     pieces = [mask[y:end, x:right] for x, y, right, end in boxes]
@@ -249,6 +249,23 @@ def estimate(reference, sheet, layout, compact, character=None):
             end = _visible_tip(*figure, original, colours)
             if end is not None:
                 tip = chin + (end-original)*(1-chin)/(1-original)
+            if lined:
+                # The mantle hides the transition from skirt to legs in
+                # the silhouette. Find a transverse seam between the hips
+                # and ankles, excluding the fabric outside the leg roots.
+                image, solid = figure
+                h = len(image)
+                a,b = sorted(standing['points'][side+'_hip'][0] for side in ('left','right'))
+                left = round(h*a)
+                band = image[:, left:max(left+1, round(h*b))].astype(float)
+                delta = max(1,round(.005*h))
+                contrast = np.linalg.norm(band[2*delta:]-band[:-2*delta],axis=2).mean(axis=1)
+                contrast = gaussian_filter1d(contrast, delta*.5)
+                start = round(h*standing['hip'])
+                stop = round(h*min(standing['ankles']))
+                seam = (start+np.argmax(contrast[start:stop])+delta)/h
+                hem = chin+(seam-original)*(1-chin)/(1-original)
+                tip = max(body[1], tip or chin)
         values = (chin, hem, _hair(chin, pieces, tip))
         source = 'reference' if body else 'sheet'
     return [round(float(x), 3) for x in values], source, standing

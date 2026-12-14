@@ -20,10 +20,10 @@ python "$source/scripts/install_skill.py" --source "$source"
 
 ## Create a pet
 
-Open a new Codex chat, attach front, back and side views of your character and an action video. A single portrait also works.
+Open a new Codex chat and attach front, back and side views of the same outfit along with an action video. Keep the back visible so YourPet can match the hair, seams and accessories.
 
-> $yourpet Keep the freckles, braids and jacket. Follow the head tilt and wink in the clip. Show me the desktop preview and export a transparent video.
+> $yourpet Keep the freckles, braids and jacket. Follow the head tilt and wink in the clip. Export a transparent video.
 
-For a dance, use a clear, continuous shot from head to toes. Keep both feet in frame through turns and jumps. For a short gesture, frame the face or hands closely enough to see the details. Codex prepares the artwork and shows a preview before you switch pets.
+For a dance, use a clear, continuous shot from head to toes. Keep both feet in frame through turns and jumps. For a short gesture, frame the face or hands closely enough to see the details. Codex shows the finished preview before you switch pets. Ask to see the work in progress if you want to review drafts.
 
 [Setup and usage](skills/yourpet/references/quickstart.md) · [3D modeling](skills/yourpet/references/vrm-image-model.md) · [Motion fitting](skills/yourpet/references/vrm-motion-fit.md) · [MIT license](LICENSE) · [Third-party notices](NOTICE)

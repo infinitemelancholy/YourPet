@@ -58,7 +58,9 @@ def describe(parts, atlases, landmarks, lids, height):
                 assign(side+'Brow', (u*u+((v+1.7)*1.66)**2<1.) & (owner==0))
                 aperture = (lids[:,:w,3]>18)&(abs(u)<1.52)
                 assign(side+'Eye', aperture | (u*u+v*v<.84))
-            assign('lips', ((i-mx)/(lip+ex*.4))**2+((j-my)/(.60*ex))**2<1.)
+            if name == 'head':
+                assign('nose', ((i-mx)/(.54*ex))**2+((j-(ly+ry+2*my)/4)/(.52*ey))**2<1.)
+            assign('lips', ((i-mx)/(lip+ex*.62))**2+((j-my)/(.81*ex))**2<1.)
         elif name=='hair' and 'crown' in part:
             crown = part['crown']
             root = np.clip((crown['top']+crown['height']*.72-py)/depth,.12,.89)
@@ -112,6 +114,16 @@ def describe(parts, atlases, landmarks, lids, height):
 def surface_groups(region, spec, name, landmarks, scale):
     """Return disjoint triangles with independent indices and matching boundary vertices."""
     faces = region['triangles']
+    if 'digits' in region:
+        from .image_hand import FINGERS
+        u,v = region['digits'][faces,:2].mean(axis=1).T
+        finger = np.argmin(abs(u[:,None]-np.array([f[1] for f in FINGERS])),axis=1)+1
+        finger[v<.51] = 0
+        finger[(u>.44)&(v<.72)] = 5
+        names = [name]+[name+'.'+f[0] for f in FINGERS]+[name+'.Thumb']
+        for k in np.unique(finger):
+            yield names[k], np.flatnonzero(finger==k), None
+        return
     if spec is None:
         yield name, np.arange(len(faces)), None
         return
@@ -124,11 +136,20 @@ def surface_groups(region, spec, name, landmarks, scale):
         feature[region['face_material']==2] = names.index('outfit.extension')
     if name in ('head','body'):
         feature[region['face_material']!=0] = 0
+    targets = {}
+    if name == 'head' and landmarks:
+        from .sheet_expression import expression_offsets
+        targets = expression_offsets(region,uv,landmarks,scale)
     for k in np.unique(feature):
         indices = np.flatnonzero(feature==k)
         key = names[k]
         morph = None
-        if key.endswith('Eye'):
+        if targets:
+            # Compute each offset once in the intact volume. All copies of
+            # a material boundary receive the same delta, including the jaw.
+            vertices = np.unique(faces[indices])
+            morph = {label:delta for label,delta in targets.items() if delta[vertices].any()}
+        elif key.endswith('Eye'):
             right = key.endswith('rightEye')
             x,y = landmarks[:2] if right else landmarks[2:4]
             w,h = landmarks[6:8]
@@ -140,5 +161,5 @@ def surface_groups(region, spec, name, landmarks, scale):
             offset = np.zeros_like(region['positions'])
             offset[:,1] = -.19*v*h*scale[1]*falloff
             offset[:,2] = .072*w*scale[0]*falloff
-            morph = ('lidRight' if right else 'lidLeft',offset)
+            morph = {'lidRight' if right else 'lidLeft':offset}
         yield key, indices, morph

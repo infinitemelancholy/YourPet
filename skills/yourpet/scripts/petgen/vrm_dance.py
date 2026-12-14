@@ -115,12 +115,40 @@ def _space_steps(worlds, rig, ankles, scale, contact, dt, *, toe_out=True):
     length = np.maximum(np.linalg.norm(legs, axis=2), 1e-9)
     # Fade out near horizontal kicks so an already extended leg stays put.
     fraction = np.clip((legs[:, :, 1]/length-.28)/.45, 0., 1.)*np.column_stack((share, share-1))
-    horizontal = legs[:, :, ::2] + fraction[:, :, None]*correction[:, None, :]
-    ratio = np.linalg.norm(horizontal, axis=2)/length
-    target = legs.copy()
-    target[:, :, ::2] = horizontal/np.maximum(1., ratio/.97)[:, :, None]
-    target[:, :, 1] = length*np.sqrt(1.-np.minimum(.97, ratio)**2)
-    target[fraction == 0] = legs[fraction == 0]
+    # Rotating a bent leg also changes ankle height. Check clearance
+    # *after* this rotation, as a pass can bring both soles level.
+    def project():
+        horizontal = legs[:, :, ::2] + fraction[:, :, None]*correction[:, None, :]
+        ratio = np.linalg.norm(horizontal, axis=2)/length
+        target = legs.copy()
+        target[:, :, ::2] = horizontal/np.maximum(1., ratio/.97)[:, :, None]
+        target[:, :, 1] = length*np.sqrt(1.-np.minimum(.97, ratio)**2)
+        target[fraction == 0] = legs[fraction == 0]
+        return target
+
+    target = project()
+    predicted = hips + target + offsets
+    separation = predicted[:, 0]-predicted[:, 1]
+    remaining = 1.04*extent - np.abs(separation)
+    mobility = fraction[:, 0]-fraction[:, 1]
+    active = (remaining.min(axis=1) > 0.) & (mobility > 0.)
+    if active.any():
+        frames = np.flatnonzero(active)
+        # Keep the same leading foot for the whole crossing. Switching
+        # sides between samples would send the shoes through one another.
+        across = passing[frames] > .5
+        axis = np.where(across, 1, remaining[frames, ::2].argmin(axis=1))
+        direction = np.where(across, np.sign(advance[frames]),
+                             np.where(separation[frames, 2*axis] < 0., -1., 1.))
+        amount = direction*1.04*extent[frames, 2*axis]-separation[frames, 2*axis]
+        shift = np.zeros_like(correction)
+        shift[frames, axis] = amount/np.maximum(.7, mobility[frames])
+        window = 2*round(.032/dt)+1
+        margin = (maximum_filter1d(shift.clip(min=0), window, axis=0)
+                  - maximum_filter1d((-shift).clip(min=0), window, axis=0))
+        eased = gaussian_filter1d(margin, .029/dt, axis=0, mode='nearest')
+        correction += np.where(np.abs(shift) > np.abs(eased), shift, eased)
+        target = project()
     axis = np.cross(legs, target)
     sine = np.linalg.norm(axis, axis=2)
     angle = np.arctan2(sine, (legs*target).sum(axis=2))
