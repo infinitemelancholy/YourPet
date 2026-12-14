@@ -89,7 +89,13 @@ def space_steps(worlds, rig, ankles, scale, contact, dt, *, toe_out=True):
     span = maximum_filter1d(crossed, size=2*round(.12/dt)+1)
     events, count = label(span)
     lead = np.bincount(events, weights=crossed*delta[:, 1])
-    order = np.where(lead >= 0, 1., -1.)
+    # A lifted, bent leg can already pass a full shoe length in front of
+    # the support leg. Reversing that order on landing sweeps one foot
+    # through the other between video frames. Keep the measured lead for
+    # the whole pass, using projected ankle height only for ambiguous steps.
+    lifted = crossed & (np.abs(gap[:, 1]) > height)
+    measured = np.bincount(events, weights=lifted*np.sign(gap[:, 2])*np.maximum(0., np.abs(gap[:, 2])-depth))
+    order = np.where(np.where(measured != 0., measured, lead) >= 0, 1., -1.)
     order[0] = 0.
     # A wide stance may only bring the toes together during a crossing.
     # Size each step from the closest approach reached by this character.
