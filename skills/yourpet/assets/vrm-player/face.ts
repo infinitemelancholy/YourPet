@@ -309,11 +309,12 @@ export async function bindFace(vrm: VRM, points: number[], paint?: ArrayBuffer, 
     const reaction = pulse(touch, 0, 2.1, .26)
     const value = (name: string) => signals.get(name)?.(time) ?? 0
     const tracked = dancing && signals.size > 0
-    const smile = Math.max(reaction, tracked ? value('happy') : pulse(t, .55, 4.72, .82) + pulse(t, 8.1, 11.65, .8))
-    const joy = Math.max(pulse(touch, .12, 1.72, .33), tracked ? value('aa') :
-      pulse(t, 2, 4.1, .48) + .63 * pulse(t, 9.28, 10.72, .45))
+    // Keep the illustrated lips at rest between interactions. Brows, gaze and
+    // blinks run on their own clock, including when a clip has no face track.
+    const smile = Math.max(reaction, value('happy'))
+    const joy = Math.max(pulse(touch, .12, 1.72, .33), value('aa'))
     const lift = dancing ? value('surprised') : pulse(t, 5.52, 6.82, .36) * (1 - reaction)
-    const surprise = tracked ? lift * joy : lift
+    const surprise = tracked ? lift * joy : 0
     const shut = Math.max(pulse(touch, .32, .95, .16), dancing ? 0 : pulse(t, 3.16, 3.61, .15),
       tracked ? value('blink') : blinkAt(time) * (1 - surprise))
     // Texture coordinates start at viewer left, the performer's anatomical right.
