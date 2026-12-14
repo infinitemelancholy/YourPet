@@ -110,6 +110,41 @@ function applyIdle(model: ActiveModel, time: number): void {
   if (!model.expression) vrm.expressionManager?.setValue('blink', blinkAt(time))
 }
 
+// The idle pose is procedural, so fading just the AnimationMixer clip
+// would expose the bind pose on untracked fingers and limbs. Start at
+// the displayed pose, even when a second choice interrupts the first.
+function transitionFrom(vrm: VRM, duration: number) {
+  const bones = Object.values(vrm.humanoid.normalizedHumanBones).map(({node}) => ({
+    node, position:node.position.clone(), rotation:node.quaternion.clone(),
+    target:node.position.clone(), orientation:node.quaternion.clone()
+  }))
+  let elapsed = 0, sampled = false
+  return {
+    restore() {
+      if (!sampled) return
+      // The mixer skips unchanged tracks. Give it the unblended target
+      // before advancing, including the bones driven only by idle.
+      for (const b of bones) {
+        b.node.position.copy(b.target)
+        b.node.quaternion.copy(b.orientation)
+      }
+    },
+    advance(delta: number) {
+      sampled = true
+      elapsed += delta
+      if (elapsed >= duration) return false
+      const weight = 1 - MathUtils.smoothstep(elapsed, 0, duration)
+      for (const b of bones) {
+        b.target.copy(b.node.position)
+        b.orientation.copy(b.node.quaternion)
+        b.node.position.lerp(b.position, weight)
+        b.node.quaternion.slerp(b.rotation, weight)
+      }
+      return true
+    }
+  }
+}
+
 export class PetPlayer {
   private readonly renderer = new WebGLRenderer({ alpha: true, antialias: true })
   private readonly scene = new Scene()
@@ -122,6 +157,7 @@ export class PetPlayer {
   private readonly viewTarget = new Vector3()
   private active: ActiveModel | null = null
   private action: AnimationAction | null = null
+  private transition?: ReturnType<typeof transitionFrom>
   private queue: Promise<void> = Promise.resolve()
   private previousTime: number | null = null
   private idleTime = 0
@@ -134,6 +170,7 @@ export class PetPlayer {
     private readonly manifest: PetManifest,
     private readonly fetchResource: FetchResource,
     private readonly fixedClock: boolean,
+    private readonly blend = !fixedClock,
   ) {
     this.state = {
       revision: manifest.revision, outfitId: null, modelSha256: null, actionId: null,
@@ -257,8 +294,9 @@ export class PetPlayer {
       const painted = model.expression && motion.expressionTracks.preset.size > 0
       if (painted) clip.duration = Math.max(clip.duration, motion.duration)
       if (clip.duration <= 0 || (!clip.tracks.length && !painted)) throw new Error(`Empty VRM animation: ${id}`)
+      if (this.blend) this.transition = transitionFrom(model.vrm, Math.min(.18, clip.duration * .25))
       this.releaseAction()
-      model.drape?.reset()
+      if (!this.blend) model.drape?.reset()
       model.expression?.setMotion(motion)
       model.vrm.humanoid.resetNormalizedPose()
       // A portrait clip can contain only a head turn or a wink. Rest each
@@ -271,7 +309,7 @@ export class PetPlayer {
         model.vrm.humanoid.getNormalizedBoneNode(i ? 'rightHand' : 'leftHand')!.rotation.x = twist
       }
       model.vrm.expressionManager?.setValue('blink', 0)
-      model.vrm.springBoneManager?.reset()
+      if (!this.blend) model.vrm.springBoneManager?.reset()
       const action = model.mixer.clipAction(clip)
       action.setLoop(LoopOnce, 1)
       action.clampWhenFinished = true
@@ -325,6 +363,7 @@ export class PetPlayer {
   private removeModel(): void {
     const model = this.active
     if (!model) return
+    this.transition = undefined
     this.releaseAction()
     model.expression?.dispose()
     this.scene.remove(model.vrm.scene)
@@ -343,10 +382,13 @@ export class PetPlayer {
 
   private enterIdle(): void {
     if (!this.active) return
+    if (this.blend && (this.action || this.transition)) this.transition = transitionFrom(this.active.vrm, .26)
     this.releaseAction()
-    this.active.drape?.reset()
+    if (!this.transition) {
+      this.active.drape?.reset()
+      this.active.vrm.springBoneManager?.reset()
+    }
     this.active.vrm.humanoid.resetNormalizedPose()
-    this.active.vrm.springBoneManager?.reset()
     this.idleTime = 0
     Object.assign(this.state, { actionId: null, motionSha256: null, sourceMotionSha256: null, status: 'idle', time: 0, duration: 0 })
     this.render(0)
@@ -390,17 +432,19 @@ export class PetPlayer {
   private render(delta: number): void {
     const model = this.active
     if (!model) return
+    if (this.action && this.state.time >= this.state.duration) {
+      this.enterIdle()
+      return
+    }
+    this.transition?.restore()
     if (this.action) {
-      if (this.state.time >= this.state.duration) {
-        this.enterIdle()
-        return
-      }
       model.mixer.update(delta)
       this.state.time = this.action.time
     } else {
       this.idleTime += delta
       applyIdle(model, this.idleTime)
     }
+    if (this.transition && !this.transition.advance(delta)) this.transition = undefined
     this.touchTime += delta
     model.expression?.update(this.action ? this.state.time : this.idleTime, this.action !== null, this.touchTime)
     model.vrm.update(Math.min(delta, 1 / 30))

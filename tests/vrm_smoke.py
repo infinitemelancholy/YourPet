@@ -211,6 +211,31 @@ def check_sleeve_fit(root, recipe, frames):
         forearm = recipe['joints']['leftHand'][0] - recipe['joints']['leftLowerArm'][0]
         assert depth * forearm > recipe['imageSize'][1] * recipe['parts'][0]['thickness']/2
 
+    with _review_page(Path(fitted['path'])) as page:
+        page.evaluate(OPEN_PLAYER.replace("clock:'fixed'", "clock:'preview'"), 'test')
+        assert page.evaluate("""async () => {
+          const p = reviewPlayer, hand = p.active.vrm.humanoid.getRawBoneNode('leftHand')
+          const wrist = () => hand.getWorldPosition(hand.position.clone())
+          const neutral = wrist()
+          await p.play('reach')
+          if (wrist().distanceTo(neutral) > 1e-5) return false
+          p.step(1.5)
+          const high = wrist()
+          await p.stop()
+          if (wrist().distanceTo(high) > 1e-5) return false
+          p.step(.1)
+          const returning = wrist()
+          if (returning.distanceTo(high) < .01 || returning.distanceTo(neutral) < .01) return false
+          await p.play('reach')
+          if (wrist().distanceTo(returning) > 1e-5) return false
+          p.step(p.snapshot().duration)
+          const last = wrist()
+          p.step(1/60)
+          if (p.snapshot().status !== 'idle' || wrist().distanceTo(last) > 1e-5) return false
+          p.step(.4)
+          return wrist().distanceTo(neutral) < .05
+        }""")
+
 
 def run(root):
     # The six labels give each rigid or articulated region its own visible pixels.

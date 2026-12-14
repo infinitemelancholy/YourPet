@@ -130,13 +130,19 @@ def _space_steps(worlds, rig, ankles, scale, contact, dt, *, toe_out=True):
     predicted = hips + target + offsets
     separation = predicted[:, 0]-predicted[:, 1]
     remaining = 1.04*extent - np.abs(separation)
+    # A separated pair on the opposite side of a crossing still collides
+    # between samples. Preserve the lead while their heights and lateral
+    # footprints overlap, including a one-sample reversal in depth.
+    crossing = (passing > .5) & (advance != 0.)
+    remaining[crossing, 2] = (1.04*extent[crossing, 2]
+                              - np.sign(advance[crossing])*separation[crossing, 2])
     mobility = fraction[:, 0]-fraction[:, 1]
     active = (remaining.min(axis=1) > 0.) & (mobility > 0.)
     if active.any():
         frames = np.flatnonzero(active)
         # Keep the same leading foot for the whole crossing. Switching
         # sides between samples would send the shoes through one another.
-        across = passing[frames] > .5
+        across = crossing[frames]
         axis = np.where(across, 1, remaining[frames, ::2].argmin(axis=1))
         direction = np.where(across, np.sign(advance[frames]),
                              np.where(separation[frames, 2*axis] < 0., -1., 1.))

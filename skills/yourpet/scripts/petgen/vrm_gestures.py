@@ -69,7 +69,9 @@ def _finger_angles(p, sign):
     angles = np.zeros((5, 3, 2))
     angles[0, :, 0] = np.clip(np.arctan2(y[0], x[0]), [-.55, -1.1, -1.55], [1.2, .96, .85])
     if p.shape[1] == 3:
-        z = links @ (sign*np.cross(forward, across))
+        # The observed palm normal points out of the palm on the thumb side.
+        # Coordinates follow the unmirrored image (+Y down, +Z away).
+        z = links @ (-sign*np.cross(forward, across))
         angles[0, :, 1] = np.clip(np.arcsin(np.clip(z[0], -1., 1.)), -.32, 1.1)
         knuckle = np.clip(np.arcsin(np.clip(z[1:, 0], -1., 1.)), -.15, 1.35)
     else:
@@ -83,6 +85,13 @@ def _finger_angles(p, sign):
     # Projecting a folded finger onto the palm makes its azimuth unstable.
     spread = np.arctan2(y[1:, :2].sum(axis=1), x[1:, :2].sum(axis=1))
     angles[1:, :, 0] = (np.clip(spread, -.52, .52)*np.clip(1.5-strength*1.5, 0., 1.))[:, None]
+    # When the thumb reaches across a folded finger, keep it on the
+    # palm-facing side of the knuckles. A raised thumb or an extended
+    # open hand should retain the measured angle instead.
+    reach = np.clip(-angles[0, 2, 0]/1.12, 0., 1.)
+    opposition = reach*np.clip((bends[0].sum()-1.25)/1.35, 0., 1.)
+    if opposition:
+        angles[0, :, 1] = np.maximum(angles[0, :, 1], opposition*np.array([1.03, .84, .10]))
     return angles
 
 
@@ -101,7 +110,7 @@ def _articulate_fingers(side, sign, angles, times, poses, rig, axis):
                         np.tile([rest, 0.], (3, 1)))
         previous = np.eye(3)
         for bone, (spread, bend) in zip(chain, curve.transpose(1, 2, 0)):
-            rotation = axis('z', sign*spread) @ axis('y', sign*bend) @ axis('z', -sign*rest)
+            rotation = axis('z', sign*spread) @ axis('y', -sign*bend) @ axis('z', -sign*rest)
             poses[:, bone] = previous @ rotation
             previous = rotation.transpose(0, 2, 1)
 

@@ -44,6 +44,33 @@ class ArticulationTest(unittest.TestCase):
             self.assertGreater(sign*(poses[0, index, 1, 0]-poses[0, middle, 1, 0]), .35)
             np.testing.assert_allclose(poses[-1, index], np.eye(3), atol=1.e-6)
 
+    def test_closed_fingers_fold_against_the_palm_on_both_hands(self):
+        # Palm towards the viewer. Negative camera depth at the first
+        # knuckle, then the fingertips turn back towards the wrist.
+        hand = [[0., 0., 0.], [.3, -.2, -.1], [.6, -.5, -.2],
+                [.6, -.8, -.3], [.2, -.9, -.3]]
+        for x in (.35, 0., -.32, -.6):
+            hand.extend([[x, -1., 0.], [x, -1.15, -.32], [x, -.91, -.4], [x, -.73, -.18]])
+        names, parents, samples = ['hips', 'head'], [-1, 0], {}
+        for side, sign in (('left', 1), ('right', -1)):
+            samples[side] = _palm(np.array(hand)*[sign, 1., 1.], sign)
+            start = len(names)
+            names.extend(side+k for k in ('LowerArm','Hand','IndexProximal','IndexIntermediate',
+                                          'IndexDistal','ThumbMetacarpal','ThumbProximal','ThumbDistal'))
+            parents.extend([0,start,start+1,start+2,start+3,start+1,start+5,start+6])
+        offsets = np.zeros((len(names), 3))
+        offsets[2:10, 0], offsets[10:, 0] = .01, -.01
+        rig = dict(joint_names=names, joint_parents=parents, joint_offsets=offsets)
+        rows = [dict(ptsMs=0, observations=[dict(joints=[])], details=samples)]
+        poses = np.tile(np.eye(3), (1, len(names), 1, 1))
+        apply_gestures(rows, poses, rig, .45, Counter())
+        for side, sign in (('left', 1), ('right', -1)):
+            i = names.index(side+'IndexProximal')
+            root, middle, tip = poses[0, i:i+3]
+            self.assertGreater(sign*root[2, 0], .6)
+            self.assertLess((root @ middle @ tip)[0, 0], -.5)
+            self.assertGreater(sign*poses[0, names.index(side+'ThumbMetacarpal'), 2, 0], .65)
+
     def test_bent_arm_follows_torso_scale_through_a_brief_occlusion(self):
         names = ['hips', 'leftUpperArm', 'leftLowerArm', 'leftHand']
         rest = np.array([[0., 0., 0.], [.10, -.3, 0.], [.28, -.3, 0.], [.46, -.3, 0.]])

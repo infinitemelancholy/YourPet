@@ -111,12 +111,16 @@ class ChatMotionTest(unittest.TestCase):
         worlds[:, 4:6] = Rotation.from_euler('z', -.18).as_matrix()
         ankles = np.tile([[2., 100.], [-2., 98.]], (count, 1, 1))
         ankles[12:21, 0, 0] = -20.
+        # One depth observation puts the leading foot behind the other.
+        # At that instant the soles are apart, but the path crosses twice.
+        worlds[16, 1:3] = Rotation.from_euler('x', -.52).as_matrix() @ worlds[16, 1:3]
+        worlds[16, 4:6] = Rotation.from_euler('x', .52).as_matrix() @ worlds[16, 4:6]
         _space_steps(worlds, rig, ankles, 100., np.zeros((count, 2)), 1/30)
         left, right = worlds[:, 1] @ [0, .7, 0], worlds[:, 4] @ [0, .7, 0]
         gap = left-right+[.2, 0, 0]
         self.assertGreater(gap[0, 0], .17)
         self.assertLess(gap[16, 0], 0)
-        self.assertGreater(gap[16, 2], .2)
+        self.assertGreater(gap[15:18, 2].min(), .2)
         np.testing.assert_allclose(np.linalg.norm(left, axis=1), .7)
         np.testing.assert_allclose(np.linalg.norm(right, axis=1), .7)
 

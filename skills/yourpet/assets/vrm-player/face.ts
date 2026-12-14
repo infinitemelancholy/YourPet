@@ -312,7 +312,7 @@ export async function bindFace(vrm: VRM, points: number[], paint?: ArrayBuffer, 
     // Keep the illustrated lips at rest between interactions. Brows, gaze and
     // blinks run on their own clock, including when a clip has no face track.
     const smile = Math.max(reaction, value('happy'))
-    const joy = Math.max(pulse(touch, .12, 1.72, .33), value('aa'))
+    const joy = tracked ? value('aa') : 0
     const lift = dancing ? value('surprised') : pulse(t, 5.52, 6.82, .36) * (1 - reaction)
     const surprise = tracked ? lift * joy : 0
     const shut = Math.max(pulse(touch, .32, .95, .16), dancing ? 0 : pulse(t, 3.16, 3.61, .15),
