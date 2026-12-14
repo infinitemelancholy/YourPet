@@ -335,7 +335,7 @@ def render(root, observations, context, actor, mapping, identity=None, rig=None)
     from . import chat_review, face_landmarks, image_model, sheet_model
     from .vrm_reference_motion import build_motion
     from .vrm_fit_motion import fit_motion
-    from .vrm_export import export_video
+    from .vrm_export import export_video, frame_count
     from .source_gestures import details
 
     library = root/'library'
@@ -410,16 +410,36 @@ def render(root, observations, context, actor, mapping, identity=None, rig=None)
                                   broad_feet=True, weight_shift=True, on_pose=wrists.observe, measure=measure,
                                   face_plane=face_plane)
         models, actions = [('default', model)], [('dance','Motion',raw)]
-        stage = vrm_library.build(work/'source', models, actions)
-        if any(k.endswith(('Arm', 'Hand')) for k in motion['animationChannels']):
-            fit = fit_motion(work/'source', stage['revision'], 'default', 'dance', fitted,
-                             front_contact=True, wrist_lifts=wrists.lifts)
-        else:
-            fitted = None
-            fit = dict(fitSha256=motion['sha256'])
-        release = vrm_library.build(library, models, actions, fits=[('default','dance',fitted)] if fitted else [],
-                                    faces={'default': context['face']} if context['face'] else None,
-                                    expressions={'default': context['expressions']} if context['expressions'] else None)
+        faces = {'default': context['face']} if context['face'] else None
+        paint = {'default': context['expressions']} if context['expressions'] else None
+        preview = work/'review'
+        source = vrm_library.build(preview, models, actions, faces=faces, expressions=paint)
+        has_arms = any(k.endswith(('Arm', 'Hand')) for k in motion['animationChannels'])
+        # The coarse fitting grid can miss a cuff edge. Retry once using the
+        # sides that intersected the head in actual playback, then review
+        # every frame again. Only the selected fit leaves the workspace.
+        contacts = ()
+        for attempt in range(2):
+            if has_arms:
+                candidate = fitted if not attempt else work/'clearance.vrma'
+                result = fit_motion(preview, source['revision'], 'default', 'dance', candidate,
+                                    front_contact=True, wrist_lifts=wrists.lifts, head_contacts=contacts)
+                bindings = [('default', 'dance', candidate)]
+                draft = vrm_library.build(preview, models, actions, fits=bindings, faces=faces, expressions=paint)
+            else:
+                result = dict(fitSha256=motion['sha256'], durationSeconds=motion['durationSeconds'])
+                bindings, draft = [], source
+            duration = result['durationSeconds']
+            clock = dict(outfit='default', action='dance', fps=60, frames=frame_count(duration, 60),
+                         terminalSampleSeconds=duration)
+            review = chat_review.inspect(Path(draft['path']), clock, face=context['face'], wrists=wrists)
+            if attempt and review['dance']['firstReviewSeconds'] is not None:
+                break
+            fit, checks, selected = result, review, bindings
+            contacts = checks['dance']['armHeadIntersectionFrames']
+            if not has_arms or not any(contacts):
+                break
+        release = vrm_library.build(library, models, actions, fits=selected, faces=faces, expressions=paint)
         revision = release['revision']
         destination = root/'renders'/revision
         destination.mkdir(parents=True, exist_ok=True)
@@ -427,7 +447,6 @@ def render(root, observations, context, actor, mapping, identity=None, rig=None)
         if mapping is not None:
             project.write_json(destination/'selection.json', mapping)
     video = export_video(library, revision, 'default', 'dance', destination/'dance.webm')
-    checks = chat_review.inspect(library/'releases'/revision, video, face=context['face'], wrists=wrists)
     if context['face'] is None:
         checks.update(needsReview=True, faceReview='Check for a visible face and supply --face if present')
     if context['proportionsSource'] in ('sheet', 'template'):
@@ -435,8 +454,6 @@ def render(root, observations, context, actor, mapping, identity=None, rig=None)
     checks['renderNeedsReview'] = checks['needsReview']
     if motion['gestureCoverage']['softEyes']:
         checks.update(needsReview=True, eyeReview='Check eyelid timing where motion blur obscures the eyes')
-    if 'wristReview' in checks:
-        checks['needsReview'] |= checks['wristReview']['firstReviewSeconds'] is not None
     coverage = motion['directionCoverage']
     if coverage['firstReviewSeconds'] is not None:
         checks.update(needsReview=True, sourceReview=dict(firstReviewSeconds=coverage['firstReviewSeconds'],

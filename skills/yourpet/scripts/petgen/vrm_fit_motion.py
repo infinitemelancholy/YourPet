@@ -1017,7 +1017,7 @@ def _front_fit(worker, outfit, action, bindings, motion, clearance, wrist_lifts)
 
 
 def fit_motion(library, revision, outfit, action, output, *, worker_dist=None, first_pass=None,
-               front_contact=False, wrist_lifts=()):
+               front_contact=False, wrist_lifts=(), head_contacts=()):
     """Use the isolated contact authoring player and return an unactivated VRMA fit."""
     library = Path(library).resolve()
     output = Path(output).resolve()
@@ -1055,6 +1055,8 @@ def fit_motion(library, revision, outfit, action, output, *, worker_dist=None, f
             clearance = extras.get('petgenSleeveFit')
             if clearance and 'face' in manifest['outfits'][outfit]:
                 clearance = dict(clearance, face=manifest['outfits'][outfit]['face'])
+            if clearance and any(head_contacts):
+                clearance = dict(clearance, headContacts=list(head_contacts))
             times, values, stats, clock, regular_count, authored_count = _front_fit(
                 worker, outfit, action, bindings, motion, clearance, wrist_lifts)
         else:

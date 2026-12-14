@@ -118,6 +118,7 @@ def inspect(base, video, *, face=None, wrists=None):
         if wrists is not None and face is not None:
             if poses:
                 result['wristReview'] = wrists.compare(clock, poses)
+                result['needsReview'] |= result['wristReview']['firstReviewSeconds'] is not None
             else:
                 result.update(needsReview=True, faceReview='Check the eye locations on the front texture')
     return result

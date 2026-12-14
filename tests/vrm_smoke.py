@@ -233,6 +233,11 @@ def check_sleeve_fit(root, recipe, frames):
     pet('vrm-fit-motion', '--library', root/'library', '--revision', original['revision'],
         '--outfit', 'test', '--action', 'reach', '--front-contact', '--output', output)
     fitted = pet(*build, '--fit', 'test', 'reach', output)
+    # A clear sleeve still needs review if the hand missed the eye line.
+    reviewed = chat_review.inspect(Path(fitted['path']), video,
+                                   face=[55, 24, 73, 26, 64, 35, 4, 4, 4], wrists=wrists)
+    assert reviewed['dance']['firstReviewSeconds'] is None, reviewed
+    assert reviewed['wristReview']['missed'] == [1, 0] and reviewed['needsReview'], reviewed
     with _review_page(Path(fitted['path'])) as page:
         page.evaluate(OPEN_PLAYER, 'test')
         page.evaluate((CLI.parents[1]/'assets/audit/hand_visibility.js').read_text('utf-8'))

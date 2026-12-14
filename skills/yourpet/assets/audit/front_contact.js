@@ -54,6 +54,25 @@ clearance => {
     throw new Error('Front contact requires skinned torso and hand surfaces')
   const position = b => b.getWorldPosition(point.clone())
   const rotation = b => b.getWorldQuaternion(b.quaternion.clone())
+  // A painted eye may move with an independent head or with the torso.
+  // Follow the skinned surface in both cases.
+  const eyes = []
+  const integrated = reviewMeshes.some(({mesh})=>mesh.material.name==='body front')
+  if (clearance?.face) for (const {mesh} of reviewMeshes) {
+    if (!['body front','head front'].includes(mesh.material.name)) continue
+    const uv = mesh.geometry.attributes.uv
+    const {width, height} = mesh.material.map.image
+    for (const k of [0,2]) {
+      const x = clearance.face[k]/width, y = clearance.face[k+1]/height
+      let best = Infinity, index = 0
+      for (let i=0; i<uv.count; i++) {
+        const d = (uv.getX(i)-x)**2+(uv.getY(i)-y)**2
+        if (d < best) { best = d; index = i }
+      }
+      eyes.push(() => mesh.getVertexPosition(index,point).applyMatrix4(mesh.matrixWorld).y)
+    }
+    break
+  }
   // On a continuous, fingerless arm a palm as thick as the forearm is
   // long has no thin wrist at which to twist. Keep its round end intact.
   const mitt = arms.map(([,lower,hand],i) => {
@@ -129,6 +148,9 @@ clearance => {
     }
   }
   const head = new Float32Array(headNormals.length)
+  // The coarse contact grid can miss an edge between its sampled vertices.
+  // Only widen the envelope on a side that failed triangle-level review.
+  const margin = sides.map((_,i)=>size*(clearance?.headContacts?.[i] ? 1.3 : .55))
   function measureContours() {
     axes.copy(chest.matrixWorld).invert()
     head.fill(-Infinity)
@@ -315,7 +337,7 @@ clearance => {
       elbow.add(change).sub(origin).setLength(upperLength).add(origin)
     }
     wrist.sub(elbow).setLength(lowerLength).add(elbow)
-    if (bands && brow && headWeight) {
+    if (bands && brow && (headWeight || integrated)) {
       // The circular sleeve bound can be wider than the actual cuff.
       // Recover elevation within the arm's two fixed lengths before the
       // final pass against the posed surfaces.
@@ -341,6 +363,20 @@ clearance => {
     const saved=rotation(hand), a=e.distanceTo(u), b=w.distanceTo(e)
     const source=w.clone().sub(u)
     const target=source.clone().addScaledVector(facing,advance)
+    if (brow && eyes.length) {
+      // Trade horizontal reach for height only during a measured high
+      // gesture. Leave room for elbow flexion and the torso contact pass.
+      const reach = a+b
+      const rise = Math.min(.97*reach,(eyes[0]()+eyes[1]())*.5-u.y+.035*reach)
+      if (rise > target.y) {
+        const raised = target.clone()
+        raised.y = 0
+        raised.clampLength(0,Math.sqrt((.99*reach)**2-rise**2))
+        raised.y = rise
+        target.lerp(raised,brow)
+        w.copy(u).add(target)
+      }
+    }
     const z=Math.min(target.dot(facing),.97*(a+b))
     if (target.length()>a+b) {
       target.addScaledVector(facing,-target.dot(facing))
@@ -406,7 +442,8 @@ clearance => {
     return clearance
   }
   // A length correction can take a tilted cuff through the face again.
-  // Check the posed sleeve and fingers against the head.
+  // Check the posed sleeve and fingers against the head. A broad,
+  // fingerless palm can also fold back into the torso at full reach.
   function clearSurface([upper,lower,hand],side) {
     const shoulder = position(upper), elbow = position(lower), wrist = position(hand)
     axes.copy(chest.matrixWorld).invert()
@@ -420,9 +457,26 @@ clearance => {
         if (local.z<=0) continue
         let gap = Infinity, plane
         for (let j=head.length-1; j>=0; j--) {
-          const distance = head[j]+size*.55-headNormals[j].dot(local)
+          const distance = head[j]+margin[side]-headNormals[j].dot(local)
           if (distance<gap) { gap=distance; plane=headNormals[j] }
           if (gap<=depth) break
+        }
+        if (integrated) {
+          const row = Math.floor(local.y/step+rows*.5)
+          const sign = Math.sign(local.x)
+          let penetration = Infinity, flank
+          for (let j=0; j<stride && row>=0 && row<rows; j++) {
+            const [nx,nz] = normals[j]
+            const surface = torso[2*(row*stride+j)+(sign>0 ? 1 : 0)]
+            const d = surface + .7*size - nx*Math.abs(local.x) - nz*local.z
+            if (d<penetration) { penetration=d; flank=j }
+            if (penetration<=depth) break
+          }
+          if (flank!==undefined && penetration>Math.max(depth,gap)) {
+            const [nx,nz] = normals[flank]
+            gap = penetration
+            plane = point.clone().set(sign*nx,0,nz)
+          }
         }
         if (gap>depth) {
           depth=gap
