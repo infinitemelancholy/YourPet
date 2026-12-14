@@ -54,7 +54,7 @@ class BinaryModel:
         self.doc['textures'].append(dict(sampler=0, source=index))
         return index
 
-    def material(self, rgba, name, double_sided=False, hand=False, shaded=False):
+    def material(self, rgba, name, double_sided=False, hand=False, shaded=False, cloth=False):
         texture = dict(index=self.texture(rgba, name))
         # Preserve the painted lighting in the source; the same pigment also supplies the shade.
         toon = dict(specVersion='1.0', shadeColorFactor=[1., 1., 1.], shadeMultiplyTexture=texture,
@@ -63,6 +63,13 @@ class BinaryModel:
             toon.update(shadeColorFactor=[.70,.50,.44], shadingToonyFactor=.48,
                         outlineWidthMode='worldCoordinates', outlineWidthFactor=.0019,
                         outlineColorFactor=[.115, .039, .025], outlineLightingMixFactor=.22)
+        elif cloth:
+            # Let folds catch the key light and tint grazing fibre highlights
+            # with the local dye. Avoid white rims on the dark fabric.
+            toon.update(shadeColorFactor=[.39, .35, .48], shadingToonyFactor=.13,
+                        shadingShiftFactor=-.24, parametricRimColorFactor=[.33, .34, .39],
+                        parametricRimFresnelPowerFactor=3., rimMultiplyTexture=texture,
+                        rimLightingMixFactor=.72)
         elif shaded:
             toon.update(shadeColorFactor=[.76, .74, .83], shadingToonyFactor=.34)
         self.doc['materials'].append(dict(name=name, alphaMode='MASK', alphaCutoff=.15, doubleSided=double_sided,
@@ -211,12 +218,17 @@ def build(parts_file, output, rig_file=None):
                     sheets[name] = np.array(image.convert('RGBA'))
             atlases[part['id']] = sheets[name]
     from .sheet_details import describe, surface_groups
-    lids = None
+    lids = eye_scale = None
     if source.get('eyeSockets'):
         from .face_topology import eyelids
         face = next(p for p in source['parts'] if p['id'] in ('head','body'))
         x0,y0,x1,y1 = face['crop']
-        lids = eyelids(atlases.get(face['id'], front)[y0:y1,x0:x1],source['eyeSockets'])
+        if source.get('splitDetails') and face['surface'] == 'cutout':
+            from .sheet_portrait import fit
+            name = face['id']
+            atlases[name], lids, eye_scale = fit(atlases[name], face, source['eyeSockets'])
+        else:
+            lids = eyelids(atlases.get(face['id'], front)[y0:y1,x0:x1],source['eyeSockets'])
     owners = None
     if source.get('ownerMask'):
         path = root/source['ownerMask']
@@ -503,13 +515,15 @@ def build(parts_file, output, rig_file=None):
                     continue
                 indices = selected[:, [0,2,1]].ravel()
                 index = mesh.accessor(indices, 'SCALAR', 5125, '<u4', 34963)
-                if face not in materials:
-                    materials[face] = mesh.material(region[face+'_rgba'], part['id']+' '+face,
-                                                    region.get('double_sided', False), hand='digits' in region,
-                                                    shaded=part['id'] in layers)
+                fabric = 'hem_return' in region
+                chart = 'lining' if fabric and label=='outfit.lining' else face
+                if chart not in materials:
+                    materials[chart] = mesh.material(region[chart+'_rgba'], part['id']+' '+chart,
+                                                     region.get('double_sided', False), hand='digits' in region,
+                                                     shaded=part['id'] in layers, cloth=fabric)
                 uv = region.get(face+'_uv',region['uv'])
                 attrs = dict(a,TEXCOORD_0=mesh.accessor(uv[vi],'VEC2',5126,'<f4',34962))
-                draw = dict(attributes=attrs, indices=index, material=materials[face])
+                draw = dict(attributes=attrs, indices=index, material=materials[chart])
                 if morph:
                     draw['targets'] = targets
                 draws.append(draw)
@@ -522,6 +536,8 @@ def build(parts_file, output, rig_file=None):
                       ('png','backPng','sidePng','outerPng','observedFrontPng','wrapTexture','cutoutFrontPng','cutoutSidePng',
                        'observedSidePng','observedOppositeSidePng','oppositeSideCutoutPng','fabricTexture','liningTexture')
                       if part.get(key)}
+        if 'portrait' in part:
+            references['portrait'] = input_digest(part['portrait']['png'])
         summaries.append(dict(part=part['id'], triangles=len(region['triangles']), bones=bones, surfaces=surfaces,
                               front=input_digest(part.get('png',source['front'])), back=references.get('backPng'),
                               sources=references))
@@ -554,6 +570,6 @@ def build(parts_file, output, rig_file=None):
     doc['extensionsUsed'] = [*ext, 'VRMC_materials_mtoon']
     mesh.write(output)
     return dict(path=str(output), sha256=sha256(output), source=sha256(root/source['front']),
-                inputs=sha256(parts_file), parts=summaries, springChains=len(springs),
+                inputs=sha256(parts_file), eyeScale=eye_scale, parts=summaries, springChains=len(springs),
                 rigSha256=sha256(Path(rig_file)) if rig_file else sha256(parts_file),
                 reviewedOwnership=reviewed_pixels)

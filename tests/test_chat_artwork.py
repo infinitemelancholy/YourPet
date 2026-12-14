@@ -153,6 +153,17 @@ class ChatArtworkTest(unittest.TestCase):
             original.rename(root/'retired')
             complete = sheet_model.register(root/'parts.png', look/'complete.json', rig=rig)
             self.assertEqual(complete['joints'], base['joints'])
+            from petgen.sheet_portrait import bind
+            # A larger atlas and an extra band of headwear shift pixel
+            # landmarks, but must not move the eye line in model space.
+            portrait = rig['portrait']
+            x,y,w,h = portrait['placement']
+            face = bind(dict(crop=[15, 5, 255, 330],
+                             placement=[x,y-h/4,w,1.25*h]), portrait)
+            # Double the sampling resolution and add 65 rows over the forehead.
+            np.testing.assert_allclose((np.reshape(face[:6], (3,2))+.5-[0,65])/2,
+                                       np.reshape(prefs['face'][:6], (3,2))+.5)
+            np.testing.assert_allclose(face[6:], np.multiply(prefs['face'][6:], 2))
             self.assertEqual({p['id']:p['handForm'] for p in complete['parts'] if 'handForm' in p}, rig['hands'])
             # Different canvas and angled sleeves. The new hand drawings
             # mark the cuff, without dictating a new bind pose or palm.

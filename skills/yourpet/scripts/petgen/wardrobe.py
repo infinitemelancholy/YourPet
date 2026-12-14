@@ -17,6 +17,7 @@ def character(workspace):
     sheet = refs[prefs['sheet']]
     base = json.loads((root / 'renders' / prefs['revision'] / 'parts.json').read_bytes())
     return dict(revision=prefs['revision'], face=prefs['face'], proportions=prefs['proportions'],
+                eyeScale=prefs.get('eyeScale'),
                 joints=base['joints'], imageSize=base['imageSize'],
                 parts=[p for p in base['parts'] if p['id'] in ('head', 'hair', 'leftPalm', 'rightPalm')],
                 sources=[root / refs[key]['path'] for key in sheet['references']], sheet=root / sheet['path'],
@@ -25,9 +26,12 @@ def character(workspace):
 
 
 def rig_template(workspace):
-    """Copy joint positions and finger construction, without copying textures."""
+    """Keep a rest-space face and hand rig while the new look supplies its own headwear."""
     base = character(workspace)
-    return dict(revision=base['revision'], chin=base['proportions'][0], joints=base['joints'],
+    head = next(p for p in base['parts'] if p['id']=='head')
+    portrait = head.get('portrait') or dict(png=str(base['sheet']), crop=head['crop'],
+        placement=head['placement'], face=base['face'], scale=base['eyeScale'])
+    return dict(revision=base['revision'], chin=base['proportions'][0], joints=base['joints'], portrait=portrait,
                 hands={p['id']:p['handForm'] for p in base['parts'] if 'handForm' in p})
 
 

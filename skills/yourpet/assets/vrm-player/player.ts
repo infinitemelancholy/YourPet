@@ -7,6 +7,7 @@ import { type VRM, type VRMHumanBoneName, VRMLoaderPlugin, VRMUtils } from '@pix
 import { createVRMAnimationClip, VRMAnimationLoaderPlugin, VRMLookAtQuaternionProxy } from '@pixiv/three-vrm-animation'
 import type { AnimationAction } from 'three'
 import { bindFace, blinkAt } from './face'
+import { bindDrape } from './drape'
 import { settleSleeves } from './sleeves'
 import { type FetchResource, type PetManifest, loadAsset } from './manifest'
 
@@ -35,6 +36,7 @@ interface ActiveModel {
   bounds: Box3
   motionExtent?: number[]
   relaxedArms: RestArm[]
+  drape?: ReturnType<typeof bindDrape>
   expression?: Awaited<ReturnType<typeof bindFace>>
 }
 
@@ -215,7 +217,7 @@ export class PetPlayer {
       const socket = gltf.userData.petgenEyelids
       const eyelids = socket === undefined ? undefined : await gltf.parser.getDependency('texture', socket)
       const expression = outfit.face ? await bindFace(vrm, outfit.face, paint?.bytes, eyelids) : undefined
-      const model = { vrm, mixer: new AnimationMixer(vrm.scene), bounds, relaxedArms, expression,
+      const model = { vrm, mixer: new AnimationMixer(vrm.scene), bounds, relaxedArms, expression, drape: bindDrape(vrm),
         motionExtent: outfit.motionExtent }
       applyIdle(model, 0)
       vrm.update(0)
@@ -256,6 +258,7 @@ export class PetPlayer {
       if (painted) clip.duration = Math.max(clip.duration, motion.duration)
       if (clip.duration <= 0 || (!clip.tracks.length && !painted)) throw new Error(`Empty VRM animation: ${id}`)
       this.releaseAction()
+      model.drape?.reset()
       model.expression?.setMotion(motion)
       model.vrm.humanoid.resetNormalizedPose()
       // A portrait clip can contain only a head turn or a wink. Rest each
@@ -341,6 +344,7 @@ export class PetPlayer {
   private enterIdle(): void {
     if (!this.active) return
     this.releaseAction()
+    this.active.drape?.reset()
     this.active.vrm.humanoid.resetNormalizedPose()
     this.active.vrm.springBoneManager?.reset()
     this.idleTime = 0
@@ -400,6 +404,7 @@ export class PetPlayer {
     this.touchTime += delta
     model.expression?.update(this.action ? this.state.time : this.idleTime, this.action !== null, this.touchTime)
     model.vrm.update(Math.min(delta, 1 / 30))
+    model.drape?.update(delta)
     this.renderer.render(this.scene, this.camera)
     if (this.action && this.state.time >= this.state.duration) {
       this.state.lastCompletedActionId = this.state.actionId

@@ -51,7 +51,7 @@ For another outfit on a reviewed humanoid, pass the original rendered workspace 
 
 This route retains the original headwear and hair. For a change to the head itself use the full character artwork path and review identity across looks. Never combine clothing references from unrelated characters without the user's direction.
 
-For changes that also affect the hair or headwear, start a new workspace with `--rig-of` and the original rendered workspace. Prepare all eight pieces, including the face, with the original character as the identity reference. Use four profile pieces and register any new expressions on this face. Check `rigRevision`, the matching joint positions, the chin at both profiles and continuity of the eyes, mouth and hands through a turn.
+For changes that also affect the hair or headwear, start a new workspace with `--rig-of` and the original rendered workspace. Prepare all eight pieces, including the face, with the original character as the identity reference. The original portrait sets the eye spacing, aperture and mouth in rest space. The new sheet supplies the headwear, hair and silhouette. Use four profile pieces. Check `rigRevision`, `eyeScale`, joint positions and chin height across outfits. Inspect open and closed eyes at the same camera scale. For hanging clothes, review both sides, the inside hem, a change of direction and the stop after a turn.
 
 ## VRM import, preview and activation
 

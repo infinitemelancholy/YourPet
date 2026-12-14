@@ -141,6 +141,10 @@ def run(image, video, *, back=None, side=None, outer=None, region=None, workspac
         saved = json.loads(settings.read_bytes()) if settings.is_file() else {}
         identity = saved.get('identity')
         rig = saved.get('rig')
+        if template:
+            portrait = template['portrait']
+            source = project.import_reference(root, portrait['png'], role='source')
+            portrait['png'] = str(root / source['path'])
         if template and saved and template != rig:
             raise ValueError('Choose a separate workspace for a new skeleton')
         rig = rig or template
@@ -318,6 +322,7 @@ def run(image, video, *, back=None, side=None, outer=None, region=None, workspac
             raise ValueError('Select a performer using a source-frame to observation-index object')
         receipt = render(root, result, context, actor, auto[1] if auto else mapping, identity, rig)
         prefs['face'] = receipt['face']
+        prefs['eyeScale'] = receipt['eyeScale']
         prefs['proportions'] = receipt['proportions']
         if receipt['proportionsSource'] in ('sheet', 'template'):
             prefs['proportionsFallback'] = receipt['proportionsSource']
@@ -372,6 +377,10 @@ def render(root, observations, context, actor, mapping, identity=None, rig=None)
                                          outer=context['views'].get('outer'), region=context.get('outerRegion'),
                                          identity=identity, workspace=root, sections=sections, rig=rig,
                                          **dict(zip(('chin','hem','hair'), proportions)))
+        if rig and rig.get('portrait'):
+            from .sheet_portrait import bind
+            head = next(p for p in parts['parts'] if p['id']=='head')
+            context = dict(context, face=bind(head, rig['portrait']), faceSource='character')
         if context['face'] is None:
             face = face_landmarks.locate(parts, compact)
             context = dict(context, face=face, faceSource='detected' if face else 'unresolved')
@@ -380,6 +389,7 @@ def render(root, observations, context, actor, mapping, identity=None, rig=None)
         parts.update(splitDetails=True, eyeSockets=context['face'])
         project.write_json(recipe, parts)
         built = image_model.build(recipe, model)
+        context['eyeScale'] = built['eyeScale']
         context['skeleton'] = dict(height=parts['heightPixels'],joints=parts['joints'])
         context['surfaces'] = {p['part']:p['surfaces'] for p in built['parts']}
         wrists = chat_review.WristReview()

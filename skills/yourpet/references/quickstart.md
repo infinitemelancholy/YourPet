@@ -74,7 +74,7 @@ $winter = python $pet from-chat @change --sheet 'coat-pieces.png' --profiles 'co
 
 Give each outfit a separate workspace. Use the original portrait for a text-described costume. To adjust the hem, change the middle value of the original three `--proportions` numbers. Check the cuffs, shoulders and moving skirt.
 
-For a different hairstyle or headpiece, use `--rig-of $result.workspace` with a complete eight-piece sheet and four profiles. The workspace copies the skeleton and hand shapes. It fits fresh artwork to the same chin, wrists, hips and feet. Check the new facial landmarks and expressions. The result identifies the source in `rigRevision`.
+For a different hairstyle or headpiece, use `--rig-of $result.workspace` with a complete eight-piece sheet and four profiles. The workspace keeps the character’s skeleton, hands and portrait. It fits the face to the new headpiece in model coordinates. `rigRevision` identifies the original character and `eyeScale` reports the horizontal and vertical adjustment of the painted eyes. Compare outfits at the same camera scale. Check blinks, cheek edges and glasses. The player moves the hem with the hips and thighs. Check the lining during a turn and watch it settle.
 
 ## Import a VRM
 

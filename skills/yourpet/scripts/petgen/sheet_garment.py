@@ -2,15 +2,11 @@
 
 import cv2
 import numpy as np
-from scipy.ndimage import binary_dilation, distance_transform_edt, gaussian_filter1d, label, map_coordinates
+from scipy.ndimage import binary_dilation, distance_transform_edt, gaussian_filter1d, label
 
 from .image_volume import _normals, build_layer_volume
 from .sheet_sections import _span, _align
-
-
-def _ease(x):
-    v = np.clip(x, 0.0, 1.0)
-    return v * v * (3.0 - 2.0 * v)
+from .sheet_drape import cloth_edge, drape_sections, ease as _ease, lining_colour
 
 
 class Panel:
@@ -116,7 +112,7 @@ def _attachment(region, panel, part, height):
     region['face_material'] = np.r_[region['face_material'], np.full(len(extra['triangles']), 2)]
 
 
-def garment(tile, rear, profile, part, height, rest, relief):
+def garment(tile, rear, profile, part, height, rest):
     x, y, width, length = part['placement']
     h, w = tile.shape[:2]
     center = height * 0.5
@@ -127,7 +123,7 @@ def garment(tile, rear, profile, part, height, rest, relief):
     t = np.linspace(0.0, 1.0, rings)
     theta = np.arange(steps) * 2 * np.pi / steps
     sin, cos = np.sin(theta), np.cos(theta)
-    u, v = front.project(t[:, None], sin)
+    _, v = front.project(t[:, None], sin)
     # Preserve high waist and shoulder positions. Only redistribute the
     # last portion of the meridian to reach the widest hem ring.
     phase = t - _ease((t - 0.61) / 0.39) * (1.0 - front.peak / (h - 1))
@@ -135,22 +131,27 @@ def garment(tile, rear, profile, part, height, rest, relief):
     row, offset, scale = np.array(part['depthProfile']).T
     depth = part['thickness'] * height * 0.5 * np.interp(t, row, scale)
     depth = np.clip(0.76 * radius, depth * 0.55, depth * 1.22)
+    side_depth = None
     if side is not None:
         s = _align(tile, profile, 'outfit', t)
         sizes = np.interp(s * (len(profile) - 1), side.rows, side.radius)
+        side_depth = sizes * length / len(profile)
         upper = (t > 0.16) & (t < 0.36)
         depth = np.clip(sizes * np.median(depth[upper] / sizes[upper]), depth * 0.76, depth * 1.14)
     depth = gaussian_filter1d(np.minimum(depth, 1.28 * radius), 3.0)
-    # Follow painted ridges on the front and the back. Coincident radial
-    # offsets keep the matching meridians welded through skinning.
-    folds = np.zeros_like(v)
-    if relief is not None:
-        folds = map_coordinates(relief, (v, u), order=1, mode='nearest') * min(width * 0.015, height * 0.005)
+    paint = _texture(front, back, side, t, theta)
+    radius, depth, folds, free, panel = drape_sections(t, radius, depth, paint, side_depth)
     # Turn the final lip in slightly, matching a hanging edge rather
     # than continuing the last flare past the painted hem.
     turn = _ease((t - 0.95) / 0.05)
     px = center + (radius[:, None] * (1.0 - 0.032 * turn[:, None]) + folds) * sin
-    py = y + length * (t[:, None] + 0.14 * (v / (h - 1) - t[:, None]))
+    # Follow the painted lower contour and the foreshortened side arcs.
+    _, rear_edge = back.project(t[:, None], -sin)
+    edges = rear_edge / (len(rear) - 1)
+    edges += _ease((cos + .2) / .4) * (v / (h - 1) - edges)
+    rise = gaussian_filter1d(np.maximum(t[:, None] - edges, 0.), 2.7, axis=1, mode='wrap')
+    py = y + length * (t[:, None] - .145 * rise)
+    py -= (.061 * free**2 * depth)[:, None] * sin**2
     pz = (depth[:, None] * (1.0 - 0.032 * turn[:, None]) + folds) * cos + height * np.interp(t, row, offset)[
         :, None
     ]
@@ -164,6 +165,11 @@ def garment(tile, rear, profile, part, height, rest, relief):
             roll = _ease((sign * (px - center) - edge + reach * 0.13) / (0.17 * reach))
             pz -= reach * 0.11 * contact * roll * _ease((along - 0.25) / 0.25) * _ease((1.19 - along) / 0.25)
     xyz = np.stack((px, py, pz), axis=-1)
+    shell_faces = (rings - 1) * steps * 2
+    lining = lining_colour(t, paint)
+    xyz, t = cloth_edge(xyz, t, free, folds)
+    rings = len(t)
+    u, v = front.project(t[:, None], sin)
     grid = np.arange(rings * steps).reshape(rings, steps)
     a, b, c, d = grid[:-1], np.roll(grid[:-1], -1, axis=1), np.roll(grid[1:], -1, axis=1), grid[1:]
     faces = np.stack((a, b, d, b, c, d), axis=2).reshape(-1, 3)
@@ -176,6 +182,9 @@ def garment(tile, rear, profile, part, height, rest, relief):
         positions=pos,
         triangles=faces,
         face_material=charts,
+        hem_return=slice(shell_faces + 2*steps, len(faces)),
+        lining_rgba=lining,
+        facing=np.flatnonzero(panel.ravel()[faces[:shell_faces]].mean(axis=1)>.5),
         uv=(np.column_stack((u.ravel(), v.ravel())) + 0.5) / (w, h),
         fit_to_front=False,
     )

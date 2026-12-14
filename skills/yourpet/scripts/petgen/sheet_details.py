@@ -99,7 +99,7 @@ def describe(parts, atlases, landmarks, lids, height):
         # Shallow relief follows light and dark paint at the scale of
         # a fabric fold or lock. Let it die out at the silhouette.
         relief = None
-        if name in ('hair','outfit','head'):
+        if name in ('hair','head'):
             value = tile[:,:,:3].mean(axis=2)
             scale = max(1.,min(h,w)*.017)
             relief = gaussian_filter(value,scale)-gaussian_filter(value,4*scale)
@@ -134,6 +134,10 @@ def surface_groups(region, spec, name, landmarks, scale):
     feature = owner[y,x]
     if name == 'outfit':
         feature[region['face_material']==2] = names.index('outfit.extension')
+        if 'hem_return' in region:
+            feature[region['hem_return']] = len(names)
+            feature[region['facing']] = len(names)+1
+            names = [*names,'outfit.lining','outfit.facing']
     if name in ('head','body'):
         feature[region['face_material']!=0] = 0
     targets = {}

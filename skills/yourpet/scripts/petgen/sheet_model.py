@@ -507,7 +507,7 @@ def volume(atlas, part, height, rest=None, relief=None, side_atlas=None, feature
     if part['id'] == 'outfit' and part.get('fitSections'):
         from .sheet_garment import garment
         x0,y0,x1,y1 = part['rearCrop']
-        return garment(tile,atlas[y0:y1,x0:x1],side_atlas,part,height,rest,relief)
+        return garment(tile,atlas[y0:y1,x0:x1],side_atlas,part,height,rest)
     # Budget triangles in model space. A skirt or a long lock can cover
     # twice the height of an arm even if both fill an identical atlas cell.
     samples = np.clip(max(w, h)*.32, 104., 156.)

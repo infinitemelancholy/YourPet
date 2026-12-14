@@ -53,6 +53,15 @@ def test_swept_dress_keeps_the_hem_open_and_joins_the_side_paint():
     assert np.hypot(x-500, z)[hem].min() > .9 * np.ptp(z[hem]) / 2
     assert not (y[mesh['triangles']] == y.max()).all(axis=1).any()
     assert mesh['double_sided'] and np.isfinite(mesh['normals']).all()
+    # The inward side is a continuous return, with its own unprinted
+    # material and an open boundary above the hem.
+    inside = mesh['triangles'][mesh['hem_return']]
+    assert np.ptp(y[inside]) > .35 * np.ptp(y)
+    assert np.ptp(mesh['lining_rgba'][:, :, 0]) > 0
+    normal = mesh['normals']
+    inner = np.unique(inside)
+    inward = normal[inner,0]*(x[inner]-500) + normal[inner,2]*z[inner]
+    assert np.mean(inward < 0) > .94
     front, back = mesh['front_rgba'], mesh['back_rgba']
     np.testing.assert_array_equal(front[:, [0, -1]], back[:, [-1, 0]])
     np.testing.assert_array_equal(front[90, 0], side[90, 45])

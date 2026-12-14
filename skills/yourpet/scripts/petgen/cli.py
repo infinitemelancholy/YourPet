@@ -31,7 +31,7 @@ def parser():
     chat.add_argument('--sheet', type=Path, help='Reviewed cutouts produced by the image tool')
     wardrobe = chat.add_mutually_exclusive_group()
     wardrobe.add_argument('--outfit-of', type=Path, help='Keep the original head and rig for a six-piece outfit')
-    wardrobe.add_argument('--rig-of', type=Path, help='Keep the skeleton and hands for an eight-piece look with new hair or headwear')
+    wardrobe.add_argument('--rig-of', type=Path, help='Keep the portrait, skeleton and hands for an eight-piece look with new hair or headwear')
     chat.add_argument('--profiles', type=Path, help='Side cutouts for a humanoid, four parts or three for a new outfit')
     chat.add_argument('--expressions', type=Path, help='Reviewed three by two PNG expression sheet')
     chat.add_argument('--face', type=float, nargs=9, metavar='PX',

@@ -54,6 +54,17 @@ def _socket(rgb, x, y, skin):
     return binary_fill_holes(eye),foreground
 
 
+def _eyewear(patch, skin, dist, x, y):
+    """A lens rim connects both temples underneath the eye, unlike a lash."""
+    ink = (dist>65.) & (patch.mean(axis=2)<.91*skin.mean())
+    outside = (abs(x)>.86) | (y>.89) | (y< -1.04)
+    group, _ = label(ink & outside & (abs(x)<1.6) & (abs(y)<1.6), structure=np.ones((3,3)))
+    rim = set(np.unique(group[(x<-.96)&(abs(y)<.62)])) - {0}
+    rim.intersection_update(np.unique(group[(x>.96)&(abs(y)<.62)]))
+    rim.intersection_update(np.unique(group[(abs(x)<.42)&(y>1.17)]))
+    return np.isin(group, list(rim)) if rim else None
+
+
 def _crease(patch, skin, x, y, eye, h):
     """Find the thin, skin-bounded fold above the painted upper lashes."""
     # The fold is separated from the lash by a strip of light skin. A
@@ -170,6 +181,10 @@ def eyelids(tile, landmarks):
         edge = gaussian_filter(edge,.50)
         edge[eye] = 1.
         edge = np.maximum(edge,gaussian_filter(crease.astype(float),.7))
+        frame = _eyewear(patch,skin,dist,x,y)
+        if frame is not None:
+            edge[frame] = 0.
+            eye &= ~frame
         active = (edge>0.) & (x > -(rx-lx)*.5/w)
         layer = skin_map[sub]
         layer[active, :3] = shade[active].round()
