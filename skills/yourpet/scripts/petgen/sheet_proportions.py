@@ -97,6 +97,28 @@ def _compact(solid, pieces):
     start = round(.18*len(upper))
     join = start + slope[start:round(.5*len(upper))].argmax()
     shoulder = base*join/len(upper) + .125*arm_height
+    # A round head often widens faster than the shoulders. Align the armless
+    # front with the standing outline, then match the extra width to the two
+    # arm pieces at their recovered scale. Keep the torso cue for folded arms.
+    n, span = round(base*h), round(arm_height*h)
+    if 0 < span <= n:
+        full = _width(solid)[:n]
+        torso = base*np.interp(np.arange(n)/n, np.arange(len(upper))/len(upper), upper)
+        crown = slice(round(.10*n), round(.31*n))
+        scale = np.median(full[crown]/torso[crown])
+        visible = np.maximum(0., full-scale*torso)
+        arms = arm_height*sum(np.interp(np.arange(span)/span, np.arange(len(p))/len(p), _width(p))
+                              for p in pieces[2:4])
+        match = np.correlate(visible, arms, mode='valid')
+        top = int(match.argmax())
+        score = match[top]
+        # At least half the residual energy must agree with the arm profile.
+        # Ignore tiny residuals from resampling the torso edge.
+        strength = arms @ arms
+        candidate = (top+.125*span)/h
+        if (score > .1*strength and score**2 >= .5*strength*(visible @ visible)
+                and .12 <= candidate < base-.12):
+            shoulder = candidate
     if .12 <= shoulder < base-.12 and .08 <= reach <= .62:
         return shoulder, base, reach
     return None

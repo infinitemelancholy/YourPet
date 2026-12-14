@@ -3,6 +3,9 @@
 import numpy as np
 
 
+NECK_INSET = .005
+
+
 def humanoid_skeleton(chin, standing=None):
     """Fit a bilateral rest pose. The photographed stance is not a bind pose."""
     center = 500.
@@ -56,7 +59,7 @@ def humanoid_skeleton(chin, standing=None):
     joints = dict(hips=[center, hip, 0.], spine=[center, hip-.38*trunk, .035*trunk],
                   chest=[center, shoulder+.28*trunk, -.023*trunk],
                   upperChest=[center, shoulder+.05*trunk, -.034*trunk],
-                  neck=[center, jaw-5., -.025*jaw], head=[center, .80*jaw, -.035*jaw])
+                  neck=[center, jaw-1000*NECK_INSET, -.025*jaw], head=[center, .80*jaw, -.035*jaw])
     for side,sign in (('right',-1),('left',1)):
         leg = center + sign*leg_x
         arm = center + sign*arm_x
@@ -69,6 +72,29 @@ def humanoid_skeleton(chin, standing=None):
         joints[side+'LowerArm'] = [arm+sign*spread*elbow,shoulder+reach*elbow,.08*reach]
         joints[side+'Hand'] = [arm+sign*spread,shoulder+reach,.08*reach]
     return joints
+
+
+def seat_collar(positions, rest, height):
+    """Ease a registered neckline below the jaw without moving the sockets or head."""
+    # Sleeve-only panels can be fitted to just the two arms.
+    if 'neck' not in rest:
+        return
+    neck = rest['neck']
+    left, right = rest['leftUpperArm'], rest['rightUpperArm']
+    jaw = neck[1] + NECK_INSET*height
+    gap = .5*(left[1]+right[1]) - jaw
+    half = .5*abs(left[0]-right[0])
+    x = abs(positions[:, 0]-neck[0])
+    y = positions[:, 1]
+    # Match the radius of the neck sweep. Leave a low or open neckline alone.
+    radius = .32*half
+    top = y[x <= radius].min(initial=jaw+gap)
+    drop = min(.48*gap, jaw+.16*gap-top)
+    if drop <= 0.:
+        return
+    side = np.clip((half-x)/(half-radius), 0., 1.)
+    down = np.clip((rest['chest'][1]-y)/(rest['chest'][1]-top), 0., 1.)
+    y += drop * side**2*(3.-2.*side) * down**2*(3.-2.*down)
 
 
 def neck_volume(rest, skin):

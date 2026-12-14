@@ -5,6 +5,7 @@ import numpy as np
 from scipy.ndimage import binary_dilation, distance_transform_edt, gaussian_filter1d, label
 
 from .image_volume import _normals, build_layer_volume
+from .sheet_rig import seat_collar
 from .sheet_sections import _span, _align
 from .sheet_drape import cloth_edge, drape_sections, ease as _ease, lining_colour
 
@@ -198,6 +199,8 @@ def garment(tile, rear, profile, part, height, rest):
             np.column_stack((np.clip(longitude, 0, 1) * (columns - 1), tt * (rows - 1))) + 0.5
         ) / (columns, rows)
     _attachment(region, front, part, height)
+    if rest is not None and part.get('sleeveClearance'):
+        seat_collar(region['positions'], rest, height)
     region['normals'] = _normals(region['positions'], region['triangles'])
     region['double_sided'] = True
     return region

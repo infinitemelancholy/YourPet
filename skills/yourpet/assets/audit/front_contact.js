@@ -54,6 +54,14 @@ clearance => {
     throw new Error('Front contact requires skinned torso and hand surfaces')
   const position = b => b.getWorldPosition(point.clone())
   const rotation = b => b.getWorldQuaternion(b.quaternion.clone())
+  // On a continuous, fingerless arm a palm as thick as the forearm is
+  // long has no thin wrist at which to twist. Keep its round end intact.
+  const mitt = arms.map(([,lower,hand],i) => {
+    if (!clearance?.torsoContour || h.getRawBoneNode(sides[i]+'MiddleProximal')) return 0
+    const radius = clearance.arms[i].at(-1)
+    const length = position(lower).distanceTo(position(hand))
+    return Math.min(1,Math.max(0, (radius/length-.5)*2))
+  })
   const tips = arms.map(([,,hand],side)=>{
     const wrist = position(hand)
     const cloud = surfaces[side+2].map(([mesh,i])=>mesh.getVertexPosition(i,point.clone())
@@ -359,6 +367,10 @@ clearance => {
   }
   // A backward-folded mitt can disappear into its own sleeve in an otherwise clear pose.
   function alignHand([,lower,hand],side) {
+    if (mitt[side]) {
+      hand.quaternion.slerp(hand.quaternion.clone().identity(),mitt[side])
+      hand.updateMatrixWorld(true)
+    }
     const wrist = position(hand)
     const forearm = wrist.sub(position(lower)).normalize()
     const world = rotation(hand)

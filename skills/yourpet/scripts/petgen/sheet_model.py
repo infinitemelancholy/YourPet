@@ -6,7 +6,7 @@ from PIL import Image
 from scipy.ndimage import find_objects, label
 
 from .project import write_json
-from .sheet_rig import humanoid_skeleton
+from .sheet_rig import humanoid_skeleton, seat_collar
 
 
 def outer_texture(reference, region=None):
@@ -345,7 +345,12 @@ def register_compact(sheet, output, shoulder=.36, base=.82, reach=.28, *, layout
             row = mask[box[1]+int(at*(box[3]-box[1])), box[0]:box[2]]
             return (np.flatnonzero(row).mean()+.5)/len(row)*arm_w
         z = radius*.44
-        x = center + sign*radius*.91 - axis(.125)
+        # If the arm is nearly as thick as the upper link is long, a buried
+        # socket leaves no room to pivot the elbow clear of the body. Keep at
+        # least half the arm radius embedded at the shoulder.
+        upper_length = arm_h*(.4375-.125)
+        clearance = np.clip(.5*arm_w-.6*upper_length, 0., .25*arm_w)
+        x = center + sign*(radius*.91+clearance) - axis(.125)
         y = shoulder - arm_h*.125
         for name, at in zip(arm, (.125,.4375,.75)):
             joints[name] = [x+axis(at), y+arm_h*at, z]
@@ -617,6 +622,7 @@ def volume(atlas, part, height, rest=None, relief=None, side_atlas=None, feature
         extension = np.clip((overhang-3.) / (.09*tile.shape[1]), 0, 1)
         pos[:,2] -= extension * (pos[:,2]*.68 + part['thickness']*height*.61)
         if rest is not None and part.get('sleeveClearance'):
+            seat_collar(pos, rest, height)
             # A cape may flare at the elbow and taper before the cuff.
             # Roll both cloth surfaces behind the resting forearm, keeping
             # the painted outline, panel thickness and all joints in place.

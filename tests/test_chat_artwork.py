@@ -12,10 +12,27 @@ from petgen.chat import _previous_artwork
 from petgen.face_landmarks import locate
 from petgen.face_topology import eyelids
 from petgen.sheet_proportions import _compact, _hair, _visible_tip, view_sections
-from petgen.sheet_rig import humanoid_skeleton
+from petgen.sheet_rig import humanoid_skeleton, seat_collar
 
 
 class ChatArtworkTest(unittest.TestCase):
+    def test_neck_clearance_preserves_low_collars_shoulders_and_hem(self):
+        for chin in (.26, .43):
+            rig = humanoid_skeleton(chin)
+            jaw = 1000*chin
+            center = rig['neck'][0]
+            panel = np.array([[center, jaw-3, 14], rig['leftUpperArm'],
+                              [center, 800, 30], rig['rightUpperArm']], dtype=float)
+            original = panel.copy()
+            seat_collar(panel, rig, 1000)
+            self.assertGreater(panel[0, 1], jaw)
+            self.assertLess(panel[0, 1], rig['leftUpperArm'][1])
+            np.testing.assert_array_equal(panel[1:], original[1:])
+            panel[0, 1] = jaw+20
+            low = panel.copy()
+            seat_collar(panel, rig, 1000)
+            np.testing.assert_array_equal(panel, low)
+
     def test_new_artwork_needs_a_distinct_rear_reference(self):
         from petgen.chat import run
 
@@ -236,6 +253,20 @@ class ChatArtworkTest(unittest.TestCase):
         end = _visible_tip(pixels, solid, .25, colours)
         self.assertAlmostEqual(_hair(.33, [head, long], end), .55, delta=.02)
         self.assertIsNone(_visible_tip(pixels, solid, .25, [None, colours[1], colours[1]]))
+
+    def test_round_shoulder_uses_visible_arms_instead_of_the_widening_head(self):
+        y, x = np.ogrid[:200, :200]
+        torso = ((y-84)/84)**2 + ((x-100)/74)**2 <= 1
+        legs = (y >= 150) & (np.abs(np.abs(x-100)-32) < 19)
+        arm = np.ones((54, 30), bool)
+        leg = np.ones((50, 38), bool)
+        parts = [torso[:169], torso[:169], arm, arm, leg, leg]
+        for top in (65, 89):
+            arms = (y >= top) & (y < top+54) & (np.abs(np.abs(x-100)-77) < 15)
+            shoulder, base, reach = _compact(torso | arms | legs, parts)
+            self.assertAlmostEqual(shoulder, (top+.125*54)/200, delta=.035)
+            self.assertAlmostEqual(base, .84, delta=.015)
+            self.assertAlmostEqual(reach, .875*54/200, delta=.02)
 
     def test_compact_taper_is_not_a_gap_between_legs(self):
         body = np.ones((200, 160), bool)
