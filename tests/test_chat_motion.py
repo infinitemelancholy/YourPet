@@ -8,13 +8,29 @@ from scipy.spatial.transform import Rotation
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/yourpet/scripts'))
 from petgen.chat import _foreground_track
 from petgen.chat_review import WristReview
-from petgen.vrm_dance import _space_steps, _support_track, articulate
+from petgen.vrm_dance import _support_track, articulate
+from petgen.vrm_footwear import shared_foot_boxes, space_steps as _space_steps
 from petgen.vrm_export import frame_count
 from petgen.vrm_fit_motion import _lift_envelope, _paired_reach
 from petgen.vrm_reference_motion import _arm_support, _direction_coverage, _steady_directions
 
 
 class ChatMotionTest(unittest.TestCase):
+    def test_shoe_clearance_combines_asymmetric_footwear_only_on_matching_legs(self):
+        names = ['hips', 'leftUpperLeg', 'leftLowerLeg', 'leftFoot',
+                 'rightUpperLeg', 'rightLowerLeg', 'rightFoot']
+        legs = np.array([[0, 0, 0], [1, 0, 0], [1, 2, 0], [1, 4, 0],
+                         [-1, 0, 0], [-1, 2, 0], [-1, 4, 0]], float)
+        flat = dict(joint_names=names, joint_rest=legs,
+                    foot_boxes=np.array([[[0, 0, 0], [1, 1, 2]]]*2))
+        boots = dict(joint_names=names, joint_rest=legs + [0, 1, 0],
+                     foot_boxes=np.array([[[1, 0, 1], [2, 1, 2]], [[0, 0, -2], [1, 1, 1]]]))
+        bounds = shared_foot_boxes([flat, boots])
+        np.testing.assert_allclose(bounds, [[[1, 0, .5], [2, 1, 2.5]], [[0, 0, -.5], [1, 1, 2.5]]])
+        boots['joint_rest'][3, 1] += .5
+        with self.assertRaisesRegex(ValueError, 'different leg rigs'):
+            shared_foot_boxes([flat, boots])
+
     def test_brow_reach_follows_each_wrist_and_releases_during_a_gap(self):
         wrists = WristReview()
         for time, height in [(0., 70), (.04, 44), (.08, 44), (.32, 47)]:

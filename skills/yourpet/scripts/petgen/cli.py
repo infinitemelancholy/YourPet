@@ -80,6 +80,8 @@ def parser():
     reference.add_argument('--weight-shift', action='store_true',
                            help='Stabilize frontal dance, recover support, shoulder turn and wrist follow-through')
     reference.add_argument('--broad-feet', action='store_true', help='Fit projected toe-out on broad feet')
+    reference.add_argument('--outfit-model', type=Path, action='append', default=[],
+                           help='Additional outfit sharing the leg rig for shoe clearance (repeatable)')
     reference.add_argument('--score-threshold', type=float, default=.45)
     actor = reference.add_mutually_exclusive_group()
     actor.add_argument('--actor-track-id', help='Track ID of the selected performer')
@@ -273,7 +275,7 @@ def dispatch(args):
                 raise ValueError('--selection requires a JSON object indexed by source frame ID')
             return build_motion(args.observations, args.model, args.output,
                                 actor_track_id=args.actor_track_id, selection=selection, stabilize=args.stabilize,
-                                weight_shift=args.weight_shift,
+                                weight_shift=args.weight_shift, outfit_models=args.outfit_model,
                                 broad_feet=args.broad_feet, score_threshold=args.score_threshold)
         if args.command == 'vrm-review-solid':
             from .vrm_solid_review import review

@@ -224,7 +224,7 @@ def _steady_directions(poses, timestamps, rig, arm_weights=None):
 
 def _orient_broad_feet(rotations, rig):
     """Interpret a lateral toe signal as toe-out rather than balancing on one edge."""
-    from .vrm_dance import broad_foot_axes
+    from .vrm_footwear import broad_foot_axes
     names = rig['joint_names']
     for side in ('left', 'right'):
         foot = names.index(side+'Foot')
@@ -312,7 +312,7 @@ def _direction_coverage(frames, directions, start, bones, breaks):
 
 def build_motion(observations, model, output, *, actor_track_id=None, selection=None,
                  score_threshold=.45, broad_feet=False, stabilize=False, weight_shift=False, on_pose=None,
-                 measure=None, face_plane=None):
+                 measure=None, face_plane=None, outfit_models=()):
     """Retarget a numeric analyze-motion artifact; return source and coverage evidence.
 
     A review may specify {sourceFrameId: observationIndex}; null and absent
@@ -320,7 +320,8 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
     detections of an explicitly requested track. No actor is substituted.
     """
     observations, model, output = map(Path, (observations, model, output))
-    if output.resolve() in (observations.resolve(), model.resolve()):
+    outfit_models = tuple(map(Path, outfit_models))
+    if any(output.resolve() == path.resolve() for path in (observations, model, *outfit_models)):
         raise ValueError('Animation output must be a different file from its inputs')
     if selection is not None and actor_track_id is not None:
         raise ValueError('Use either one actor track or a reviewed frame selection')
@@ -331,6 +332,11 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
     if selection is not None and set(selection) - {row['sourceFrameId'] for row in frames}:
         raise ValueError('Selection includes source frames outside the observations')
     rig = _rest_rig(model)
+    if outfit_models:
+        if not (weight_shift and broad_feet):
+            raise ValueError('Shared shoe clearance requires --weight-shift and --broad-feet')
+        from .vrm_footwear import shared_foot_boxes
+        rig['foot_boxes'] = shared_foot_boxes([rig, *map(_rest_rig, outfit_models)])
     if face_plane is not None:
         rig['face_plane'] = face_plane
     joint_map = {**_TORSO, **{f'{side}{bone}': f'{side}_{landmark}'
@@ -465,6 +471,8 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
                   stabilized=stabilize, broadFeet=broad_feet, scoreThreshold=score_threshold,
                   sourceFrames=len(frames), observedFrames=len(solved), heldFrames=len(frames) - len(solved),
                   selectedActorFrames=dict(tracks), fittedParentFrames=dict(fitted))
+    if outfit_models:
+        source['clearanceModels'] = [sha256(path) for path in outfit_models]
     output.parent.mkdir(parents=True, exist_ok=True)
     samples = np.array(locals_)
     if broad_feet:
