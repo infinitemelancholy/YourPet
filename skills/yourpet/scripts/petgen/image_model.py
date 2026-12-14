@@ -122,6 +122,25 @@ def part_weights(positions, influence_names, joint_names, rest):
         ids[affected, 1] = joint_names.index(second)
         weights[affected, 0] = 1.-t[affected]
         weights[affected, 1] = t[affected]
+    if 'hips' in influence_names and 'chest' in influence_names and 'leftLowerLeg' in rest:
+        # A hem below the pelvis must travel with the front of each thigh.
+        # Keep the back panel on the hips and blend across the centre seam.
+        pelvis = rest['hips']
+        leg = rest['leftUpperLeg']
+        span = abs(leg[0]-pelvis[0])
+        length = rest['leftLowerLeg'][1]-leg[1]
+        if span > 0 and length > 0:
+            x, y, z = (positions-pelvis).T
+            radius = np.hypot(.75*x, z)
+            depth = np.clip(.32+.68*z/np.maximum(radius, span), 0., 1.)
+            lift = np.clip(y/(.68*length), 0., 1.)
+            mix = .69*lift**2*(3.-2.*lift)*depth**2*(3.-2.*depth)
+            left = np.clip(.5+.72*x/np.maximum(radius, span), 0., 1.)
+            left = left**2*(3.-2.*left)
+            ids[:, 2:] = [joint_names.index('leftUpperLeg'), joint_names.index('rightUpperLeg')]
+            weights[:, :2] *= 1.-mix[:, None]
+            weights[:, 2] = mix*left
+            weights[:, 3] = mix*(1.-left)
     ids[weights == 0.] = 0
     return ids, weights
 

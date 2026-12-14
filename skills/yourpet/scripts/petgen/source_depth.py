@@ -91,7 +91,7 @@ class PoseDepth:
         self._timestamp = None
         self._shot = None
 
-    def attach(self, rgb, timestamp_ms, observations, *, shot_id=None):
+    def attach(self, rgb, timestamp_ms, observations, *, shot_id=None, body=None):
         """Add worldXYZ/worldScore to aligned body joints and return frame evidence."""
         if type(timestamp_ms) is not int:
             raise ValueError('Pose depth needs the original integer milliseconds.')
@@ -167,6 +167,14 @@ class PoseDepth:
                         maxBodyFraction=worst)
         if rms > .10 or worst > .20:
             return {**evidence, 'state': 'body-alignment-failed'}
+        if body is not None:
+            # A limb pointing at the camera can lose its 2D detection. Keep
+            # independent chains only after matching the selected body above.
+            for key, indices in (('torso', (23, 24, 11, 12)),
+                                 ('leftArm', (11, 13, 15)), ('rightArm', (12, 14, 16)),
+                                 ('left', (23, 25, 27, 29, 31)), ('right', (24, 26, 28, 30, 32))):
+                if all(min(_confidence(landmarks[i]), _confidence(world[i])) >= MIN_SCORE for i in indices):
+                    body[key] = np.array([(world[i].x, world[i].y, -world[i].z) for i in indices])
         accepted = []
         for name, (row, xyz, confidence, _) in matches.items():
             if residuals[name] <= .14 and 'worldXYZ' not in row:

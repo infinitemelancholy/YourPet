@@ -2,7 +2,7 @@
 from contextlib import ExitStack, contextmanager, closing
 
 from .project import DATA_ROOT, sha256
-from .source_depth import import_estimator
+from .source_depth import PoseDepth, import_estimator
 
 
 MODELS = {
@@ -19,12 +19,7 @@ def _palm(points, sign):
     along = points[9] - points[0]
     normal = np.cross(points[5]-points[0], points[17]-points[0])
     facing = sign * normal[2] / max(1.e-9, np.linalg.norm(normal))
-    curls = []
-    for digit in range(5):
-        links = np.diff(points[1+4*digit:5+4*digit], axis=0)
-        links /= np.maximum(1.e-9, np.linalg.norm(links, axis=1, keepdims=True))
-        curls.append(np.arccos(np.clip(links[0] @ links[2], -1., 1.)))
-    return dict(facing=facing, direction=along, curls=curls)
+    return dict(facing=facing, direction=along, landmarks=points)
 
 
 @contextmanager
@@ -54,6 +49,9 @@ def details(video, root=DATA_ROOT):
             vision.HandLandmarkerOptions(base_options=options('hand_landmarker'),
                                          min_hand_detection_confidence=.38, min_hand_presence_confidence=.48)))
         frames = stack.enter_context(closing(_iter_media(video, None, None, None)))
+        depth = PoseDepth.from_cache(root=root)
+        if depth:
+            stack.callback(depth.close)
 
         def measure(row, joints, threshold):
             frame = next(frames)
@@ -62,6 +60,13 @@ def details(video, root=DATA_ROOT):
             if frame.index != row['index'] or frame.source_frame_id != row['sourceFrameId']:
                 raise ValueError('Gesture measurements do not match the source frame')
             result = {}
+            if depth and any(joints.get(side+'_ankle', {}).get('score', 0.) >= threshold
+                             for side in ('left', 'right')):
+                body = {}
+                depth.attach(frame.rgb, round(row['ptsMs']), [{'joints': [j.copy() for j in joints.values()]}],
+                             shot_id=row['shotId'], body=body)
+                if body:
+                    result['body'] = body
 
             def crop(center, size):
                 scale = 224./size

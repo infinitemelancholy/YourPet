@@ -46,6 +46,65 @@ def _sample(values, times, sigma, rest):
     return gaussian_filter1d(curve, sigma/np.median(np.diff(times)), axis=0, mode='nearest')
 
 
+def _finger_angles(p, sign):
+    """Absolute directions of the three links of each digit in the palm plane."""
+    forward = p[9]-p[0]
+    across = p[5]-p[17]
+    forward = forward / max(np.linalg.norm(forward), 1.e-9)
+    across = across - forward*(forward @ across)
+    width = np.linalg.norm(across)
+    if width < 1.e-6:
+        return None
+    across /= width
+    links = np.diff(p[1:].reshape(5, 4, -1), axis=1)
+    lengths = np.linalg.norm(links, axis=2)
+    if lengths.min() < 1.e-6:
+        return None
+    links /= lengths[:, :, None]
+    x, y = links @ forward, links @ across
+    turns = np.arccos(np.clip((links[:, 1:]*links[:, :-1]).sum(axis=2), -1., 1.))
+    # The thumb crosses the palm. The other digits fan at the knuckles,
+    # then flex in their own planes, even when a fingertip points backwards.
+    angles = np.zeros((5, 3, 2))
+    angles[0, :, 0] = np.clip(np.arctan2(y[0], x[0]), [-.55, -1.1, -1.55], [1.2, .96, .85])
+    if p.shape[1] == 3:
+        z = links @ (sign*np.cross(forward, across))
+        angles[0, :, 1] = np.clip(np.arcsin(np.clip(z[0], -1., 1.)), -.32, 1.1)
+        knuckle = np.clip(np.arcsin(np.clip(z[1:, 0], -1., 1.)), -.15, 1.35)
+    else:
+        # Only use the projected bend of a visible chain. Foreshortening
+        # alone gives no evidence that the fingers are closed.
+        knuckle = np.zeros(4)
+    bends = np.column_stack((knuckle, turns[1:]))
+    strength = np.clip((bends.sum(axis=1)-.42)/.84, 0., 1.)
+    bends = np.minimum(bends, [1.35, 1.83, 1.28])*strength[:, None]
+    angles[1:, :, 1] = np.minimum(np.cumsum(bends, axis=1), 3.76)
+    # Projecting a folded finger onto the palm makes its azimuth unstable.
+    spread = np.arctan2(y[1:, :2].sum(axis=1), x[1:, :2].sum(axis=1))
+    angles[1:, :, 0] = (np.clip(spread, -.52, .52)*np.clip(1.5-strength*1.5, 0., 1.))[:, None]
+    return angles
+
+
+def _articulate_fingers(side, sign, angles, times, poses, rig, axis):
+    names = rig['joint_names']
+    offsets = rig['joint_offsets']
+    for j, digit in enumerate(('Thumb', 'Index', 'Middle', 'Ring', 'Little')):
+        parts = ('Metacarpal', 'Proximal', 'Distal') if j == 0 else ('Proximal', 'Intermediate', 'Distal')
+        chain = [names.index(side+digit+part) for part in parts if side+digit+part in names]
+        if len(chain) != 3:
+            continue
+        # Preserve the model's existing fan when the observation fades out.
+        dx, dy, _ = offsets[chain[1]]
+        rest = np.arctan2(dy, sign*dx)
+        curve = _sample([a[j] if a is not None else None for a in angles], times, .032,
+                        np.tile([rest, 0.], (3, 1)))
+        previous = np.eye(3)
+        for bone, (spread, bend) in zip(chain, curve.transpose(1, 2, 0)):
+            rotation = axis('z', sign*spread) @ axis('y', sign*bend) @ axis('z', -sign*rest)
+            poses[:, bone] = previous @ rotation
+            previous = rotation.transpose(0, 2, 1)
+
+
 def _reach_face(side, points, times, poses, world, rig, axis):
     """Map the middle knuckle relative to the eyes, retaining both link lengths."""
     names, parents = rig['joint_names'], rig['joint_parents']
@@ -138,18 +197,17 @@ def apply_gestures(rows, poses, rig, threshold, counts):
     for side, sign in [('left', 1), ('right', -1)]:
         hand = names.index(side+'Hand')
         lower = world[:, parents[hand]]
-        bends, facing, curls = [], [], []
+        bends, facing, fingers = [], [], []
         for i, (p, d) in enumerate(zip(points, details)):
             sample = d.get(side)
-            curl = orientation = direction = None
+            landmarks = orientation = direction = None
             if sample is not None:
                 counts[side+'3D'] += 1
                 orientation = sample['facing']
                 direction = sample['direction'][:2]
-                curl = sample['curls']
+                landmarks = sample.get('landmarks')
             else:
-                # A projected winding can resolve the visible side but says little
-                # about individual finger joints. Reject tiny and collapsed fans.
+                # Reject tiny and collapsed fans.
                 base, index, middle, little = [p.get(f'{side}_hand_{j}') for j in (0, 5, 9, 17)]
                 if all(x is not None for x in (base, index, middle, little)):
                     length = np.linalg.norm(middle-base)
@@ -159,6 +217,9 @@ def apply_gestures(rows, poses, rig, threshold, counts):
                         if .15 <= abs(area) <= 1.3:
                             counts[side+'2D'] += 1
                             orientation = np.clip(area/.77, -1., 1.)
+                            chain = [p.get(f'{side}_hand_{j}') for j in range(21)]
+                            if all(q is not None for q in chain):
+                                landmarks = np.asarray(chain)
             bend = None
             if direction is not None:
                 forearm = sign*lower[i, :2, 0]
@@ -167,7 +228,10 @@ def apply_gestures(rows, poses, rig, threshold, counts):
                     bend = np.clip(angle, -.97, .97) - np.arctan2(poses[i, hand, 1, 0], poses[i, hand, 0, 0])
             bends.append(bend)
             facing.append(orientation)
-            curls.append(curl)
+            angles = _finger_angles(landmarks, sign) if landmarks is not None else None
+            if angles is not None:
+                counts[side+'Fingers'+str(landmarks.shape[1])+'D'] += 1
+            fingers.append(angles)
         if any(v is not None for v in facing):
             # Back of hand at rest. Turn through the thumb edge, keeping quaternion
             # interpolation on the same arc across the palm-facing extreme.
@@ -175,14 +239,8 @@ def apply_gestures(rows, poses, rig, threshold, counts):
             normal = median_filter(normal, size=3, mode='nearest')
             twist = -sign*np.arccos(np.clip(-normal, -1., 1.))
             poses[:, hand] = axis('z', _sample(bends, times, .038, 0.)) @ poses[:, hand] @ axis('x', twist)
-        if side+'IndexProximal' in names and any(v is not None for v in curls):
-            flex = np.clip((_sample(curls, times, .032, np.zeros(5))-.42)*1.22, 0., 2.65)
-            for j, digit in enumerate(('Thumb', 'Index', 'Middle', 'Ring', 'Little')):
-                parts = ('Metacarpal', 'Proximal', 'Distal') if j == 0 else ('Proximal', 'Intermediate', 'Distal')
-                for part, fraction in zip(parts, (.31, .49, .25)):
-                    key = side+digit+part
-                    if key in names:
-                        poses[:, names.index(key)] = axis('y', sign*flex[:, j]*fraction)
+        if side+'IndexProximal' in names and any(a is not None for a in fingers):
+            _articulate_fingers(side, sign, fingers, times, poses, rig, axis)
         if 'face_plane' in rig and side+'MiddleProximal' in names:
             _reach_face(side, points, times, poses, world, rig, axis)
     return expressions

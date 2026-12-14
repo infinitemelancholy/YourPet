@@ -15,9 +15,9 @@ The normal command fits contact and selects a continuous arm trajectory. To reus
 
 Each `--fit` accepts one outfit, action and candidate file. The build checks both input hashes in the candidate against the current model and source clip. Other outfits use the shared source clip unless they have their own fit. The live player snapshot exposes `sourceMotionSha256` for that source and `motionSha256` for the file it actually loaded. Use the version from `vrm-build` with the normal activation and rollback commands.
 
-## Hand and face measurements
+## Body, hand and face measurements
 
-Run `python scripts/setup_models.py --core --dwpose --gestures` before `from-chat`. The generator matches face and hand crops to the selected person's eyes and wrists. It checks the original frame identifiers even when the body observations come from the local cache. It smooths each shot separately and writes bone rotations and expression curves to the action file.
+Run `python scripts/setup_models.py --core --dwpose --gestures --pose-depth` before `from-chat`. The generator matches face and hand crops to the selected person's eyes and wrists. It checks the original frame identifiers even when the body observations come from the local cache. It smooths each shot separately and writes bone rotations and expression curves to the action file.
 
 `motion.gestureCoverage` counts original video frames before interpolation to 60 fps. Left and right refer to the performer. A single frame can contribute to several columns.
 
@@ -26,8 +26,15 @@ Run `python scripts/setup_models.py --core --dwpose --gestures` before `from-cha
 | `modelsAvailable` | The hand and face models were available for this analysis. Check the individual counts for detections. |
 | `face` | A matched face supplied eyelid, mouth, brow and gaze measurements. |
 | `eyeLine` | Both eyes supported a head tilt estimate. |
-| `left3D`, `right3D` | Hand landmarks supplied a palm normal and finger curl estimates. |
-| `left2D`, `right2D` | The projected knuckles supplied a fallback orientation for that hand. This cannot measure finger curl. |
+| `torsoBody3D` | A matching body supplied estimates of both hips and shoulders. |
+| `leftArmBody3D`, `rightArmBody3D` | The shoulder, elbow and wrist were visible together. |
+| `leftBody3D`, `rightBody3D` | The hip, knee, ankle, heel and toe were visible together. |
+| `left3D`, `right3D` | Hand landmarks supplied a palm normal. |
+| `left2D`, `right2D` | Projected knuckles supplied a fallback orientation. |
+| `leftFingers3D`, `rightFingers3D` | The hand supplied 21 landmarks for joint bends and finger spread. |
+| `leftFingers2D`, `rightFingers2D` | The projected fingers supplied visible bends and spread. Depth remains unknown. |
+
+Single-camera depth is an estimate. The solver fits the torso, scales bent arms to the character and estimates a hinge plane for each knee. Missing tracks fall back to projected directions. For a supported turn, `motion.pivotTurns` records the interval, support foot, angle and number of rear-view cues. The solver interpolates body poses between the two frontal stances. Check those intervals against the original footage, especially when the performer's back hides the limbs.
 
 Inspect the frames before, during and after a turn. The projected sides can be ambiguous when fingers overlap. The humanoid solver uses the character's arm lengths and face proportions when aiming near the mouth and forehead. Compare the fingertips as well as the wrist height. For a face-only clip, check that the unobserved arms stay relaxed.
 

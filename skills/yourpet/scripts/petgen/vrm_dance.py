@@ -213,6 +213,8 @@ def articulate(rows, poses, rig, threshold, *, broad_feet=False):
         for name, ratio in [('UpperLeg', .85), ('LowerLeg', -1.07)]:
             i = bone(name)
             worlds[:,i] = worlds[:,i] @ _axis('x', ratio*bend)
+    from .vrm_body import fit_body
+    fit_body(rows, times, worlds, names, smooth, rest)
     speed = np.linalg.norm(np.gradient(ankles, times, axis=0), axis=2)/scale
     contact = np.exp(-((floor[:,None]-ankles[:,:,1])/(.067*scale))**2-(speed/.53)**2)
     if measured:

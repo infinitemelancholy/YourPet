@@ -10,13 +10,19 @@ Follow the [installation instructions](../../../README.md#install). The installe
 $codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
 $skill = Join-Path $codexHome 'skills/yourpet'
 $pet = Join-Path $skill 'scripts/pet.py'
-python "$skill/scripts/setup_models.py" --core --dwpose --gestures
+python "$skill/scripts/setup_models.py" --core --dwpose --gestures --pose-depth
 python $pet vrm-setup
 ```
 
 ## From chat attachments
 
-Attach front, back and profile photos or drawings of the same character, plus an action clip. Full-length views in the same standing pose work best. Name the performer if several people appear. Keep the original video timing. A head-and-shoulders shot works for a wink. For a hand touching the face, show the approach and release. A dance needs both feet in view, including during turns.
+Attach front, back and profile views of the same character in the same outfit. Full-length views in a matching standing pose work best. Keep the original video timing and identify the performer if there are several people.
+
+- For a dance, keep the whole body and the ground in view. Choose a steady, continuous shot. Pause at the fastest movement and check that you can distinguish the hips, knees, heels and toes. A three-quarter view helps when a limb moves towards the camera.
+- For a hand gesture, show the wrist, palm and fingertips throughout the movement. Include the elbow and waist for a hand on the hip. Show the approach and release for hand-to-face contact.
+- For a wink or a change in expression, a close-up that shows both eyes and the head tilt is enough.
+
+If an important detail is hidden or blurred, pick a clearer take or attach a close-up of that movement. Exporting at 60 fps cannot recover missing source detail.
 
 Codex uses the references to plan the skeleton, prepare the [parts](chat-sheet.md) and [side views](chat-profiles.md), and inspect the result. The generator builds a skinned VRM with separate meshes for features such as eyelids, locks, cuffs and shoes. A portrait supplies little information about the body. Compare inferred proportions and hidden surfaces with the design you want.
 

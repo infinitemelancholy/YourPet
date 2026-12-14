@@ -1,0 +1,101 @@
+"""Joint-space regressions for projected movement and articulation."""
+from collections import Counter
+from pathlib import Path
+import sys
+import unittest
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'skills/yourpet/scripts'))
+from petgen.vrm_body import fit_body
+from petgen.vrm_gestures import apply_gestures
+from petgen.vrm_pivot import pivot_turns
+from petgen.source_gestures import _palm
+
+
+class ArticulationTest(unittest.TestCase):
+    def test_finger_fan_mirrors_and_releases_when_the_hand_disappears(self):
+        # Four straight fingers. Only the two central rays change their spacing.
+        hand = [[0., 0., 0.]]
+        for x, spread in ((.7, .48), (.37, .35), (0., -.19), (-.32, -.19), (-.6, -.26)):
+            hand.extend([[x+spread*t, -1.-t, 0.] for t in (0., .3, .6, .9)])
+        names = ['hips', 'head']
+        parents = [-1, 0]
+        samples = {}
+        for side, sign in (('left', 1), ('right', -1)):
+            samples[side] = _palm(np.array(hand)*[-sign, 1., 1.], sign)
+            lower = len(names)
+            names.extend([side+'LowerArm', side+'Hand'])
+            parents.extend([0, lower])
+            for digit in ('Index', 'Middle'):
+                names.extend(side+digit+k for k in ('Proximal', 'Intermediate', 'Distal'))
+                parents.extend([lower+1, len(names)-3, len(names)-2])
+        rig = dict(joint_names=names, joint_parents=parents, joint_offsets=np.zeros((len(names), 3)))
+        for i, name in enumerate(names):
+            if name.endswith('Intermediate'):
+                rig['joint_offsets'][i, 0] = .01 if name.startswith('left') else -.01
+        rows = [dict(ptsMs=40*i, observations=[dict(joints=[])], details=samples if i < 5 else {})
+                for i in range(16)]
+        poses = np.tile(np.eye(3), (len(rows), len(names), 1, 1))
+        apply_gestures(rows, poses, rig, .45, Counter())
+        for side, sign in (('left', 1), ('right', -1)):
+            index, middle = [names.index(side+k+'Proximal') for k in ('Index', 'Middle')]
+            self.assertGreater(sign*(poses[0, index, 1, 0]-poses[0, middle, 1, 0]), .35)
+            np.testing.assert_allclose(poses[-1, index], np.eye(3), atol=1.e-6)
+
+    def test_bent_arm_follows_torso_scale_through_a_brief_occlusion(self):
+        names = ['hips', 'leftUpperArm', 'leftLowerArm', 'leftHand']
+        rest = np.array([[0., 0., 0.], [.10, -.3, 0.], [.28, -.3, 0.], [.46, -.3, 0.]])
+        trunk = [[.1, 0., 0.], [-.1, 0., 0.], [.18, -.5, 0.], [-.18, -.5, 0.]]
+        arm = [[.18, -.5, 0.], [.37, -.32, -.02], [.18, -.14, .08]]
+        rows = [dict(details=dict(body=dict(torso=trunk))) for _ in range(20)]
+        for i in (0, 1, 2, 8):
+            rows[i]['details']['body']['leftArm'] = arm
+        world = np.tile(np.eye(3), (len(rows), len(names), 1, 1))
+        fit_body(rows, np.arange(len(rows))*.04, world, names, lambda x, sigma: x, rest)
+        reach = .18*(world[:, 1, :, 0]+world[:, 2, :, 0])
+        for i in (0, 5, 8):
+            np.testing.assert_allclose(reach[i], [0., .216, .048], atol=1.e-6)
+            self.assertGreater(world[i, 1, 0, 0], .5)
+        np.testing.assert_allclose(world[:, 3], world[:, 2], atol=1.e-6)
+        np.testing.assert_allclose(reach[-1], [.36, 0., 0.], atol=1.e-6)
+
+    def test_knee_flexes_in_depth_and_preserves_link_lengths(self):
+        names = ['hips', 'spine', 'chest', 'leftUpperLeg', 'leftLowerLeg', 'leftFoot']
+        trunk = [[.12, 0., 0.], [-.12, 0., 0.], [.18, -.45, .20], [-.18, -.45, .20]]
+        leg = [[.12, 0., 0.], [.12, 0., .43], [.12, .41, .43],
+               [.12, .45, .40], [.12, .45, .55]]
+        rows = [dict(details=dict(body=dict(torso=trunk, left=leg))) for _ in range(6)]
+        world = np.tile(np.eye(3), (len(rows), len(names), 1, 1))
+        fit_body(rows, np.arange(len(rows))*.04, world, names, lambda x, sigma: x, None)
+        np.testing.assert_allclose(np.linalg.det(world), 1., atol=1.e-6)
+        np.testing.assert_allclose(world[2, 3, :, 1], [0., 0., 1.], atol=1.e-6)
+        np.testing.assert_allclose(world[2, 4, :, 1], [0., 1., 0.], atol=1.e-6)
+        self.assertLess(world[2, 2, 2, 1], world[2, 0, 2, 1])
+
+    def test_turn_keeps_the_support_foot_and_never_bridges_a_cut(self):
+        rig = dict(joint_names=['hips', 'leftFoot', 'leftIndexDistal'], joint_parents=[-1, 0, 0],
+                   joint_offsets=np.array([[0., 0., 0.], [.14, .55, 0.], [.35, 0., 0.]]))
+        frames = []
+        for i, (width, nose) in enumerate([(90, 0), (34, 30), (12, 36), (-67, 0),
+                                           (-70, 0), (12, -36), (34, -30), (90, 0)]):
+            joints = [dict(name='nose', x=nose, y=-80, score=1.)]
+            for side, sign in (('left', 1), ('right', -1)):
+                for part, x, y in [('eye', 18., -85.), ('shoulder', width/2, 0.),
+                                   ('ankle', 19., 200+sign*40)]:
+                    joints.append(dict(name=side+'_'+part, x=x*sign, y=y, score=1.))
+            frames.append(dict(shotId=0, ptsMs=100*i, sourceFrameId=str(i), observations=[dict(joints=joints)]))
+        selected = {r['sourceFrameId']: r for r in frames}
+        times = np.arange(len(frames))/10
+        poses = np.tile(np.eye(3), (len(times), 3, 1, 1))
+        poses[4, 2] = [[1., 0., 0.], [0., 0., -1.], [0., 1., 0.]]
+        shift = np.zeros((len(times), 3))
+        frames[4]['shotId'] = 1
+        self.assertFalse(pivot_turns(frames, selected, rig, times, poses, shift, .45))
+        frames[4]['shotId'] = 0
+        turns = pivot_turns(frames, selected, rig, times, poses, shift, .45)
+        self.assertEqual(turns[0]['support'], 'left')
+        self.assertLess(poses[4, 0, 2, 2], -.6)
+        self.assertEqual(poses[4, 2, 2, 1], 1.)
+        foot = shift + poses[:, 0] @ rig['joint_offsets'][1]
+        np.testing.assert_allclose(foot, np.tile(foot[0], (len(foot), 1)), atol=1.e-6)

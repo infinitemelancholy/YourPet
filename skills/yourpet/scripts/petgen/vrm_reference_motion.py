@@ -341,6 +341,7 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
     fitted = Counter()
     tracks = Counter()
     solved = {}
+    selected = {}
     detail_counts = Counter(face=0, eyeLine=0, softEyes=0, left3D=0, right3D=0, left2D=0, right2D=0)
     directions = {}
     source_breaks = set()
@@ -374,6 +375,10 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
             if measure is not None:
                 prepared['details'] = measure(row, joints, score_threshold)
             chosen.append(prepared)
+            if weight_shift:
+                selected[frame_id] = prepared
+                for chain in prepared.get('details', {}).get('body', {}):
+                    detail_counts[chain+'Body3D'] += 1
             if on_pose is not None:
                 on_pose((row['ptsMs']-start)/1000., joints, score_threshold)
 
@@ -465,9 +470,12 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
     if broad_feet:
         _orient_broad_feet(samples, rig)
     if weight_shift:
+        from .vrm_pivot import pivot_turns
+        travel = np.array(travel)
+        source['pivotTurns'] = pivot_turns(frames, selected, rig, np.array(times), samples, travel, score_threshold)
         source['weightShift'] = True
         source['gestureCoverage'] = dict(modelsAvailable=measure is not None, **detail_counts)
-    animated = _write_vrma(output, rig, times, samples, source, np.array(travel) if weight_shift else None,
+    animated = _write_vrma(output, rig, times, samples, source, travel if weight_shift else None,
                            np.array(faces) if detail_counts['face'] else None)
     bones = [name for name in joint_map if name.endswith(('Arm', 'Leg'))]
     coverage = _direction_coverage(frames, directions, start, bones, source_breaks)

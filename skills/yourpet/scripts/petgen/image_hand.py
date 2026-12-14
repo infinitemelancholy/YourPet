@@ -9,6 +9,7 @@ FINGERS = (
     ('Little', -.33, .79, -.055), ('Ring', -.12, .91, -.015),
     ('Middle', .10, .94, .01), ('Index', .31, .85, .04),
 )
+THUMB = ('Thumb', .30, .58, .43)
 
 
 def _basis(form, rest):
@@ -34,7 +35,7 @@ def _basis(form, rest):
 def finger_joints(form, rest):
     wrist, along, across, _, _ = _basis(form, rest)
     side = form['wrist'][:-4]
-    for digit, lateral, finish, spread in (*FINGERS, ('Thumb', .30, .58, .33)):
+    for digit, lateral, finish, spread in (*FINGERS, THUMB):
         thumb = digit == 'Thumb'
         start = .22 if thumb else .45
         segments = ('Metacarpal','Proximal','Distal') if thumb else ('Proximal','Intermediate','Distal')
@@ -48,14 +49,14 @@ def finger_joints(form, rest):
 def bind_fingers(local, form, keys, ids, weights):
     """Blend along each digit, keeping the palm rigid at the rotating cuff."""
     x, y = local[:, :2].T
-    thumb = (x > .40) & (y < .72)
+    thumb = (x > .44) & (y < .72)
     order = np.argmin(abs(x[:, None]-np.array([k[1] for k in FINGERS])), axis=1)
     order[thumb] = 4
     ids[:] = 0
     weights[:] = 0.
     ids[:, 0] = keys.index(form['wrist'])
     weights[:, 0] = 1.
-    for j, (digit, lateral, finish, spread) in enumerate((*FINGERS, ('Thumb', .30, .58, .33))):
+    for j, (digit, lateral, finish, spread) in enumerate((*FINGERS, THUMB)):
         start = .22 if j == 4 else .45
         t = ((y-start)*(finish-start)+(x-lateral)*spread) / ((finish-start)**2+spread**2)
         segments = ('Metacarpal','Proximal','Distal') if j == 4 else ('Proximal','Intermediate','Distal')
@@ -76,7 +77,7 @@ def build_hand(form, rest, footprint):
     wrist, along, across, normal_axis, width = _basis(form, rest)
     articulated = form.get('articulated', False)
 
-    step = .039 if articulated else .026
+    step = .028 if articulated else .026
     lower = np.array([-.77, -.38, -.34])
     axes = [np.arange(a, b, step) for a, b in zip(lower, [.95, 1.14, .35])]
     x, y, z = np.meshgrid(*axes, indexing='ij')
@@ -93,8 +94,11 @@ def build_hand(form, rest, footprint):
     cuff = oval(0., 0., 0., .325, .25, .24) if articulated else oval(-.02, .018, 0., .26, .32, .125)
     field = join(oval(0., .33, 0., .47, .34, .155), cuff, .06)
     for _, lateral, finish, spread in FINGERS:
-        field = join(field, finger(lateral, .45, lateral+spread, finish, .104 if articulated else .116, .082), .042)
-    field = join(field, finger(.30, .22, .63, .58, .13, .094), .07)
+        # Leave a voxel of air between adjacent shafts above the webbing.
+        field = join(field, finger(lateral, .45, lateral+spread, finish, .086 if articulated else .116, .082),
+                     .016 if articulated else .042)
+    thumb_tip = THUMB[1]+THUMB[3] if articulated else .63
+    field = join(field, finger(.30, .22, thumb_tip, .58, .115 if articulated else .13, .094), .07)
     vertices, faces, _, _ = marching_cubes(field.astype('f4'), level=0., spacing=(step, step, step))
     local = vertices + lower
     xyz = (wrist + local[:, :1]*across + local[:, 1:2]*along
