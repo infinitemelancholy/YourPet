@@ -116,6 +116,50 @@ def check_mini(base):
         }""")
 
 
+        # Reuse the real model with two wardrobes and exercise the native overlay.
+        assert page.evaluate("""async () => {
+          const manifestURL = new URL('/manifest.json', location.href).href
+          const manifest = await (await fetch(manifestURL)).json()
+          manifest.outfits.test.label = 'Default'
+          manifest.outfits.coat = {...manifest.outfits.test, label:'Coat'}
+          manifest.outfits.second = {...manifest.outfits.test, label:'Default'}
+          manifest.pets = [{id:'one', label:'One', outfits:['test','coat']},
+                           {id:'two', label:'Two', outfits:['second']}]
+          const session = await mountVrmPet({miniBar:true}, {manifest,manifestURL,outfit:'retired'}, null)
+          document.querySelector('[data-petgen-action-picker]').shadowRoot.querySelector('#open').click()
+          const menu = document.querySelector('[data-petgen-action-popup]').shadowRoot
+          const items = () => Array.from(menu.querySelectorAll('#items button'))
+          const enter = async label => {
+            const button = items().find(item => item.textContent === label)
+            if (!button) throw new Error('Missing menu entry: '+label)
+            button.click()
+            while(menu.querySelector('[aria-busy=true]')) await new Promise(requestAnimationFrame)
+            return session.pulse()
+          }
+          const choose = () => menu.querySelector('#pet').click()
+          try {
+            if (session.pulse().outfitId !== 'test') return false
+            const coat = items().find(item => item.textContent.endsWith('Coat'))
+            await enter(coat.textContent)
+            await session.player.play('wave')
+            choose()
+            const next = await enter('Two')
+            if (next.outfitId !== 'second' || next.status !== 'idle' || next.petId !== 'two') return false
+            if (items().some(i => i.textContent.endsWith('Coat')) || !items().some(i => i.textContent === 'Wave')) return false
+            choose()
+            const query = menu.querySelector('#query')
+            query.value = 'One'
+            query.dispatchEvent(new Event('input'))
+            if (items().length !== 1) return false
+            const first = await enter('One')
+            return first.outfitId === 'coat' && first.petId === 'one' && !query.value
+              && menu.querySelector('#items [aria-current=true]').textContent.endsWith('Coat')
+          } finally {
+            session.dispose()
+          }
+        }""")
+
+
 def check_foot_contact(base):
     from petgen.vrm_part_review import OPEN_PLAYER, _review_page
 

@@ -7,6 +7,8 @@ Turn character photos or illustrations and a video into a **3D desktop pet** in 
 
 Preview the character from any angle, change outfits, or export a transparent **1080p 60 fps WebM**. Already have a rigged character? [Import a VRM](skills/yourpet/references/quickstart.md#import-a-vrm).
 
+[Install several pets](skills/yourpet/references/quickstart.md#switch-pets) and switch between them in the music menu. They share actions and keep separate wardrobes.
+
 ## Install
 
 On Windows x64, open PowerShell with [the prerequisites](skills/yourpet/references/quickstart.md#requirements) installed.

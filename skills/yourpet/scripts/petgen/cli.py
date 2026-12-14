@@ -95,10 +95,17 @@ def parser():
     fitting = fit_motion.add_mutually_exclusive_group()
     fitting.add_argument('--front-contact', action='store_true', help='Fit hands against the chest-facing body surface')
     fitting.add_argument('--first-pass', type=Path, help='Reuse an existing contact fit for this exact model and source motion')
-    for operation in ('vrm-build', 'vrm-preview', 'vrm-window', 'vrm-card', 'vrm-export', 'vrm-activate', 'vrm-rollback', 'vrm-native'):
+    for operation in ('vrm-collect', 'vrm-build', 'vrm-preview', 'vrm-window', 'vrm-card', 'vrm-export', 'vrm-activate', 'vrm-rollback', 'vrm-native'):
         cmd = commands.add_parser(operation, help='Manage a local VRM 1.0 character library')
         cmd.add_argument('--library', type=Path, required=True)
+        if operation == 'vrm-collect':
+            cmd.add_argument('--pet', nargs=4, action='append', required=True,
+                             metavar=('ID', 'NAME', 'LIBRARY', 'REVISION'),
+                             help='Single-pet release to include in the shared motion library')
         if operation == 'vrm-build':
+            cmd.add_argument('--pet', nargs=4, action='append', default=[],
+                             metavar=('ID', 'NAME', 'OUTFIT', 'LABEL'),
+                             help='Assign each model to a pet and name its outfit')
             cmd.add_argument('--model', nargs=2, action='append', required=True, metavar=('OUTFIT', 'FILE'))
             cmd.add_argument('--face', nargs=10, action='append', default=[], metavar='VALUE',
                              help='Outfit ID and nine texture coordinates as in from-chat --face')
@@ -292,10 +299,12 @@ def dispatch(args):
             from .vrm_material import retexture
             return retexture(args.input, args.material, args.texture, args.output)
         from . import vrm_library
+        if args.command == 'vrm-collect':
+            return vrm_library.collect(args.library, args.pet)
         if args.command == 'vrm-build':
             return vrm_library.build(args.library, args.model, args.action, fits=args.fit,
                                      faces={name: list(map(float, values)) for name, *values in args.face},
-                                     expressions=dict(args.expressions))
+                                     expressions=dict(args.expressions), pets=args.pet)
         if args.command == 'vrm-preview':
             return vrm_library.preview(args.library, args.revision, args.port)
         if args.command == 'vrm-card':

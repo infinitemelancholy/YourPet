@@ -63,6 +63,8 @@ Review the original and rendered clip at matching times. Check the indicated eye
 
 ## Change clothes
 
+For a single sheet with two full-length silhouettes, place the side view on the left and the rear view on the right. Leave space between them and pass the same file to `--side` and `--back`. The generator measures each silhouette separately.
+
 In the same conversation, ask Codex to keep the reviewed character and change the outfit. The original head, hair, headwear, expressions, hands and joints stay with the character. A [six-piece outfit sheet](chat-outfit.md) supplies front and back garment panels, sleeves and legs. For the [outfit profile](chat-outfit-profiles.md), draw only the dressed torso, sleeve and leg. Hair can drape differently over the new clothes.
 
 ```powershell
@@ -75,6 +77,23 @@ $winter = python $pet from-chat @change --sheet 'coat-pieces.png' --profiles 'co
 Give each outfit a separate workspace. Use the original portrait for a text-described costume. To adjust the hem, change the middle value of the original three `--proportions` numbers. Check the cuffs, shoulders and moving skirt.
 
 For a different hairstyle or headpiece, use `--rig-of $result.workspace` with a complete eight-piece sheet and four profiles. The workspace keeps the character’s skeleton, hands and portrait. It fits the face to the new headpiece in model coordinates. `rigRevision` identifies the original character and `eyeScale` reports the horizontal and vertical adjustment of the painted eyes. Compare outfits at the same camera scale. Check blinks, cheek edges and glasses. The player moves the hem with the hips and thighs. Check the lining during a turn and watch it settle.
+
+## Switch pets
+
+Ask Codex to install your finished characters together. Open **♫ → 选桌宠**, then choose a name. The current action ends and the selected pet appears in its last outfit for this session. Use the same menu to play any shared action or change that pet’s clothes.
+
+Each project still builds one pet. To assemble a local collection from two reviewed releases, run these commands from the skill directory with the library paths and revisions from your builds.
+
+```powershell
+python scripts/pet.py vrm-collect --library ./collection `
+  --pet sky "Sky" ./sky/library "SKY_REVISION" `
+  --pet dawn "Dawn" ./dawn/library "DAWN_REVISION"
+python scripts/pet.py vrm-activate --library ./collection --revision "COLLECTION_REVISION"
+```
+
+Start the native player against the collection, or activate the new revision in the library it already watches. To change the lineup, repeat the collection command with every pet you want. The source projects keep their own files. The collection names outfits by pet ID and outfit ID, for example `sky.default`.
+
+Matching motion files share one entry. Independent solves of the same fully tracked solo performance can also share an entry. Each outfit keeps its own motion fit. If an outfit lacks a fit, the player retargets the shared VRMA. Check reach, feet and clothing on every pet before installing. For a manually assembled library, add `--pet sky "Sky" coat "Winter coat"` to `vrm-build` once per model and supply a distinct outfit ID for each model.
 
 ## Import a VRM
 

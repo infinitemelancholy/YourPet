@@ -64,6 +64,7 @@ def referenced_assets(manifest):
     for action in manifest['actions'].values():
         yield action['motion']
         yield from action.get('fits', {}).values()
+        yield from action.get('sources', {}).values()
 
 
 def verify(library, revision):
@@ -93,7 +94,37 @@ def freeze_asset(stage, path, suffix, extension):
     return dict(url=relative, sha256=digest), document
 
 
-def build(library, models, actions, dist=None, fits=(), faces=None, expressions=None):
+def group_outfits(outfits, assignments):
+    pets = {}
+    owned = set()
+    for pet, name, outfit, label in assignments:
+        if not ID.fullmatch(pet) or not name.strip() or not label.strip():
+            raise ValueError('Expected a pet ID, pet name, outfit ID and outfit name')
+        if outfit not in outfits or outfit in owned:
+            raise ValueError(f'Unknown or already assigned outfit: {outfit}')
+        entry = pets.setdefault(pet, dict(id=pet, label=name.strip(), outfits=[]))
+        if entry['label'] != name.strip():
+            raise ValueError(f'Conflicting names for pet: {pet}')
+        entry['outfits'].append(outfit)
+        outfits[outfit]['label'] = label.strip()
+        owned.add(outfit)
+    if owned != outfits.keys():
+        raise ValueError('Assign every outfit to exactly one pet')
+    return list(pets.values())
+
+
+def reference_key(document):
+    """Two independently retargeted clips must have the same video, performer and clock."""
+    ref = document.get('extras', {}).get('referenceMotion', {})
+    actors = ref.get('selectedActorFrames', {})
+    digest = ref.get('sourceSha256')
+    if (not digest or len(actors) != 1 or not ref.get('sourceFrames') or
+            next(iter(actors.values())) != ref['sourceFrames']):
+        return None
+    return digest, next(iter(actors)), ref.get('sourceFirstPtsMs'), ref.get('sourceEndPtsMs'), ref['sourceFrames']
+
+
+def build(library, models, actions, dist=None, fits=(), faces=None, expressions=None, pets=(), sources=()):
     dist = Path(dist or SKILL_ROOT / 'assets/vrm-player/dist')
     if not (dist / 'index.html').is_file() or not (dist / 'host.js').is_file():
         raise ValueError('Build the VRM player with npm ci and npm run build in assets/vrm-player')
@@ -121,6 +152,8 @@ def build(library, models, actions, dist=None, fits=(), faces=None, expressions=
                 if group == 'actions':
                     entry['label'] = row[1]
                 manifest[group][name] = entry
+        if pets:
+            manifest['pets'] = group_outfits(manifest['outfits'], pets)
         for outfit, landmarks in (faces or {}).items():
             if outfit not in manifest['outfits']:
                 raise ValueError(f'Unknown face outfit: {outfit}')
@@ -139,6 +172,19 @@ def build(library, models, actions, dist=None, fits=(), faces=None, expressions=
             relative = 'assets-input/' + digest + '.png'
             frozen.replace(stage/relative)
             manifest['outfits'][outfit]['expressions'] = dict(url=relative, sha256=digest)
+        for outfit, action_id, path in sources:
+            if outfit not in manifest['outfits'] or action_id not in manifest['actions']:
+                raise ValueError(f'Unknown source outfit or action: {outfit}/{action_id}')
+            action = manifest['actions'][action_id]
+            variants = action.setdefault('sources', {})
+            if outfit in variants:
+                raise ValueError(f'Duplicate motion source for {outfit}/{action_id}')
+            extension = 'VRMC_vrm_animation'
+            ref, doc = freeze_asset(stage, path, '.vrma', extension)
+            identity = reference_key(doc)
+            if not identity or identity != reference_key(parse_glb(stage/action['motion']['url'], extension)):
+                raise ValueError(f'Motion source has a different performer, video or clock: {outfit}/{action_id}')
+            variants[outfit] = ref
         for outfit, action_id, path in fits:
             if outfit not in manifest['outfits'] or action_id not in manifest['actions']:
                 raise ValueError(f'Unknown fitted outfit or action: {outfit}/{action_id}')
@@ -148,7 +194,8 @@ def build(library, models, actions, dist=None, fits=(), faces=None, expressions=
                 raise ValueError(f'Duplicate motion fit for {outfit}/{action_id}')
             ref, doc = freeze_asset(stage, path, '.vrma', 'VRMC_vrm_animation')
             basis = doc.get('extras', {}).get('petgenMotionFit', {})
-            if (basis.get('sourceSha256') != action['motion']['sha256'] or
+            source = action.get('sources', {}).get(outfit, action['motion'])
+            if (basis.get('sourceSha256') != source['sha256'] or
                     basis.get('modelSha256') != manifest['outfits'][outfit]['model']['sha256']):
                 raise ValueError(f'Motion fit was built for a different model or source clip: {outfit}/{action_id}')
             bound[outfit] = ref
@@ -160,6 +207,10 @@ def build(library, models, actions, dist=None, fits=(), faces=None, expressions=
                 entry = manifest['outfits'][outfit]
                 previous = entry.get('motionExtent', [0., 0.])
                 entry['motionExtent'] = list(map(max, previous, sweep))
+        for action in manifest['actions'].values():
+            for outfit, source in action.get('sources', {}).items():
+                # The player can retarget a plain source without an offline hand fit.
+                action.setdefault('fits', {}).setdefault(outfit, source)
         revision = revision_for(manifest)
         manifest['revision'] = revision
         (stage / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf8')
@@ -167,6 +218,61 @@ def build(library, models, actions, dist=None, fits=(), faces=None, expressions=
             rename(stage, parent / revision)
         base, _ = verify(library, revision)
     return dict(revision=revision, path=str(base))
+
+
+def collect(library, packages, *, dist=None):
+    """Combine single-pet releases without editing the sources or their active pointers."""
+    models, assignments, fits, sources = [], [], [], []
+    faces, sheets, actions = {}, {}, {}
+    pet_ids, action_ids, labels = set(), set(), set()
+    originals = {}
+    for pet, name, source, revision in packages:
+        if pet in pet_ids:
+            raise ValueError(f'Duplicate pet ID: {pet}')
+        pet_ids.add(pet)
+        root, manifest = verify(Path(source), revision)
+        if len(manifest.get('pets', [])) > 1:
+            raise ValueError('Collect single-pet releases only')
+        keys = {}
+        for key, outfit in manifest['outfits'].items():
+            # Preserve short readable keys, including when both projects use "default".
+            slot = f'{pet}.{key}'
+            if len(slot) > 80:
+                slot = 'slot-' + hashlib.sha256(slot.encode()).hexdigest()
+            keys[key] = slot
+            models.append((slot, root / outfit['model']['url']))
+            title = outfit.get('label') or ('默认装' if key == 'default' else key)
+            assignments.append((pet, name, slot, title))
+            if 'face' in outfit:
+                faces[slot] = outfit['face']
+            if 'expressions' in outfit:
+                sheets[slot] = root / outfit['expressions']['url']
+        for key, action in manifest['actions'].items():
+            motion = action['motion']
+            digest = motion['sha256']
+            raw = root / motion['url']
+            identity = reference_key(parse_glb(raw, 'VRMC_vrm_animation')) or digest
+            if identity not in actions:
+                action_id = key if key not in action_ids else 'motion-' + digest
+                label = action['label']
+                if label in labels:
+                    label = f'{label} · {name}'
+                    if label in labels:
+                        label += f' ({action_id})'
+                action_ids.add(action_id)
+                labels.add(label)
+                actions[identity] = action_id, label, raw
+                originals[identity] = digest
+            action_id = actions[identity][0]
+            for outfit, slot in keys.items():
+                source_ref = action.get('sources', {}).get(outfit, motion)
+                if source_ref['sha256'] != originals[identity]:
+                    sources.append((slot, action_id, root / source_ref['url']))
+                fit = action.get('fits', {}).get(outfit)
+                if fit and fit != source_ref:
+                    fits.append((slot, action_id, root / fit['url']))
+    return build(library, models, actions.values(), dist=dist, fits=fits,
+                 faces=faces, expressions=sheets, pets=assignments, sources=sources)
 
 
 def select(library, revision=None):

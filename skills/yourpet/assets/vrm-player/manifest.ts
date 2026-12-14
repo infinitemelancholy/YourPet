@@ -26,11 +26,14 @@ function asset(value: unknown, manifestUrl: string): AssetRef {
   return { url: new URL(url, manifestUrl), sha256: sha256.toLowerCase() }
 }
 
-export async function loadManifest(url: URL): Promise<PetManifest> {
+export async function loadManifest(url: URL) {
   const response = await fetch(url)
   if (!response.ok) throw new Error(`Manifest request failed (HTTP ${response.status})`)
 
-  return parseManifest(await response.json(), response.url)
+  const data = await response.json()
+  const manifest = parseManifest(data, response.url)
+  const pets: { id: string; label: string; outfits: string[] }[] = data.pets ?? []
+  return { ...manifest, pets }
 }
 
 export function parseManifest(value: unknown, manifestUrl: string): PetManifest {

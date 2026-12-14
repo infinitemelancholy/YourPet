@@ -1027,7 +1027,8 @@ def fit_motion(library, revision, outfit, action, output, *, worker_dist=None, f
     if outfit not in manifest['outfits'] or action not in manifest['actions']:
         raise ValueError('Unknown outfit or source action')
     model = manifest['outfits'][outfit]['model']
-    motion = manifest['actions'][action]['motion']
+    entry = manifest['actions'][action]
+    motion = entry.get('sources', {}).get(outfit, entry['motion'])
     source = base/motion['url']
     doc = parse_glb(source, 'VRMC_vrm_animation')
     bindings = _bindings(doc)
@@ -1052,6 +1053,8 @@ def fit_motion(library, revision, outfit, action, output, *, worker_dist=None, f
                 worker, _ = verify(library_path, frozen['revision'])
             extras = parse_glb(base/model['url'], 'VRMC_vrm').get('extras', {})
             clearance = extras.get('petgenSleeveFit')
+            if clearance and 'face' in manifest['outfits'][outfit]:
+                clearance = dict(clearance, face=manifest['outfits'][outfit]['face'])
             times, values, stats, clock, regular_count, authored_count = _front_fit(
                 worker, outfit, action, bindings, motion, clearance, wrist_lifts)
         else:

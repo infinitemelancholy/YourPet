@@ -20,6 +20,47 @@ def glb(extension, extras):
 
 
 class VrmActivationTests(unittest.TestCase):
+    def test_collect_owns_outfits_and_preserves_the_correct_retarget(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            dist = root/'dist'
+            dist.mkdir()
+            for name in ('index.html', 'host.js'):
+                (dist/name).write_text('viewer')
+            packages, fitted = [], []
+            for i, actor in enumerate(('solo', 'solo', 'another')):
+                key = f'pet{i}'
+                model, source, fit = root/'body.vrm', root/'video.vrma', root/'fit.vrma'
+                model.write_bytes(glb('VRMC_vrm', {'id': key}))
+                reference = dict(sourceSha256='a'*64, sourceFirstPtsMs=0, sourceEndPtsMs=200,
+                                 sourceFrames=6, selectedActorFrames={actor: 6})
+                animation = dict(animations=[{'channels': []}], rig=key)
+                source.write_bytes(glb('VRMC_vrm_animation', dict(animation, extras=dict(referenceMotion=reference))))
+                basis = dict(sourceSha256=vrm_library.sha256(source), modelSha256=vrm_library.sha256(model))
+                fit.write_bytes(glb('VRMC_vrm_animation', dict(animation, extras=dict(petgenMotionFit=basis))))
+                fitted.append(vrm_library.sha256(fit))
+                result = vrm_library.build(root/key, [('default', model)], [('dance', 'Dance', source)],
+                                           dist, fits=[('default', 'dance', fit)])
+                packages.append((key, key.upper(), root/key, result['revision']))
+            result = vrm_library.collect(root/'combined', packages, dist=dist)
+            _, manifest = vrm_library.verify(root/'combined', result['revision'])
+            self.assertEqual([p['outfits'] for p in manifest['pets']], [['pet0.default'], ['pet1.default'], ['pet2.default']])
+            self.assertEqual(len(manifest['actions']), 2)
+            same, other = manifest['actions'].values()
+            self.assertNotEqual(same['label'], other['label'])
+            self.assertEqual([v['sha256'] for v in same['fits'].values()], fitted[:2])
+            self.assertEqual(vrm_library.motion_for(same, 'pet2.default'), same['motion'])
+            self.assertEqual(other['fits']['pet2.default']['sha256'], fitted[2])
+            self.assertFalse(any((p/'active.json').exists() for _, _, p, _ in packages))
+            with self.assertRaisesRegex(ValueError, 'Duplicate pet'):
+                vrm_library.collect(root/'combined', packages[:1]*2, dist=dist)
+
+    def test_multi_pet_wardrobe_is_an_exact_partition(self):
+        rows = [('a', 'One', 'day', 'Day'), ('b', 'Two', 'night', 'Night')]
+        for partial in (rows[:1], rows+rows[:1], [rows[0], ('a', 'Two', 'night', 'Night')]):
+            with self.assertRaises(ValueError):
+                vrm_library.group_outfits({'day': {}, 'night': {}}, partial)
+
     def test_long_chat_folder_keeps_digest_paths_loadable_on_rebuild(self):
         with tempfile.TemporaryDirectory(dir=native(tempfile.gettempdir(), force=True)) as folder:
             root = Path(plain(folder)).resolve()

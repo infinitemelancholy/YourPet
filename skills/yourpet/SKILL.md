@@ -7,6 +7,10 @@ description: Create, refine, preview and install a local single-character deskto
 
 Build a 3D VRM character. Fit the skeleton first, separate the character artwork into parts, then build and skin the meshes. Preserve the illustrated chibi look in the preview, desktop and export. Keep private work outside the source repository.
 
+## Multiple installed pets
+
+Keep one character per generation project. For a shared native menu, collect the reviewed releases with [vrm-collect](references/quickstart.md#switch-pets). Confirm each pet has only its own outfits and every shared action uses the appropriate fit. Activate the collection in the watched library and check the pet, outfit and model digest in `host-status.json`.
+
 ## What the user sees
 
 For ordinary creation, keep the conversation on one short progress message in the user's language, such as “正在制作中”. Use `from-chat --private-report <job-folder>/work.json` on every pass. Read that file privately after a successful command. Keep generated artwork, intermediate previews, reviews, repair attempts and logs in the local workspace. Use private working outputs for intermediate images when the host supports them. Never post drafts as chat attachments. Ask only for missing input that blocks a correct result. Report a failure if work cannot continue.
