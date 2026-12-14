@@ -18,7 +18,8 @@ clearance => {
   for (const [b, type] of [...groups]) {
     if (type >= 2) b.traverse(child => groups.set(child, type))
   }
-  const surfaces = [[],[],[],[]]
+  sides.forEach((side,i)=>groups.set(h.getRawBoneNode(side+'LowerArm'),4+i))
+  const surfaces = [[],[],[],[],[],[]]
   const seen = surfaces.map(()=>new Set())
   const silhouette = new Map()
   const center = player.active.bounds.getCenter(point.clone())
@@ -49,7 +50,7 @@ clearance => {
       }
     }
   }
-  if (!surfaces[0].length || surfaces.slice(2).some(cloud => !cloud.length))
+  if (!surfaces[0].length || surfaces.slice(2,4).some(cloud => !cloud.length))
     throw new Error('Front contact requires skinned torso and hand surfaces')
   const position = b => b.getWorldPosition(point.clone())
   const rotation = b => b.getWorldQuaternion(b.quaternion.clone())
@@ -306,6 +307,20 @@ clearance => {
       elbow.add(change).sub(origin).setLength(upperLength).add(origin)
     }
     wrist.sub(elbow).setLength(lowerLength).add(elbow)
+    if (bands && brow && headWeight) {
+      // The circular sleeve bound can be wider than the actual cuff.
+      // Recover elevation within the arm's two fixed lengths before the
+      // final pass against the posed surfaces.
+      const gap = up.dot(probe.subVectors(goal,wrist))
+      if (gap>0) {
+        const a = elbow.clone().sub(origin), b = wrist.clone().sub(elbow)
+        const da = up.clone().addScaledVector(a,-up.dot(a)/a.lengthSq())
+        const db = up.clone().addScaledVector(b,-up.dot(b)/b.lengthSq())
+        const amount = Math.min(.35*upperLength,brow*gap/(da.lengthSq()+db.lengthSq()+.04))
+        elbow.copy(a.addScaledVector(da,amount).setLength(upperLength)).add(origin)
+        wrist.copy(b.addScaledVector(db,amount).setLength(lowerLength)).add(elbow)
+      }
+    }
     joint.copy(elbow.applyMatrix4(chest.matrixWorld)).sub(shoulder)
     end.copy(wrist.applyMatrix4(chest.matrixWorld)).sub(shoulder)
   }
@@ -378,6 +393,51 @@ clearance => {
     }
     return clearance
   }
+  // A length correction can take a tilted cuff through the face again.
+  // Check the posed sleeve and fingers against the head.
+  function clearSurface([upper,lower,hand],side) {
+    const shoulder = position(upper), elbow = position(lower), wrist = position(hand)
+    axes.copy(chest.matrixWorld).invert()
+    if (Math.max(elbow.y,wrist.y)+.1*height < position(chest).y) return false
+    let depth = 0, normal
+    const lever = point.clone(), local = point.clone()
+    for (const key of [4+side,2+side]) {
+      for (const [mesh,i] of surfaces[key]) {
+        const p = mesh.getVertexPosition(i,point).applyMatrix4(mesh.matrixWorld)
+        local.copy(p).applyMatrix4(axes)
+        if (local.z<=0) continue
+        let gap = Infinity, plane
+        for (let j=head.length-1; j>=0; j--) {
+          const distance = head[j]+size*.55-headNormals[j].dot(local)
+          if (distance<gap) { gap=distance; plane=headNormals[j] }
+          if (gap<=depth) break
+        }
+        if (gap>depth) {
+          depth=gap
+          normal=plane
+          lever.subVectors(key>=4 ? p : wrist,elbow)
+        }
+      }
+    }
+    if (!normal) return false
+    // Two angular derivatives of the separating distance. A rigid palm
+    // follows its wrist while a point on the sleeve rotates about the elbow.
+    const n = normal.clone().transformDirection(chest.matrixWorld)
+    const a = elbow.sub(shoulder).cross(n)
+    const b = lever.cross(n)
+    const amount = depth/(a.lengthSq()+b.lengthSq()+size*size)
+    const fixed = rotation(hand)
+    const targets = [upper,lower].map((bone,i)=>{
+      const delta = i===0 ? a : b
+      const angle = Math.min(.2,delta.length()*amount)
+      return bone.quaternion.clone().setFromAxisAngle(delta.normalize(),angle).multiply(rotation(bone))
+    })
+    for (const [bone,q] of [[upper,targets[0]],[lower,targets[1]],[hand,fixed]]) {
+      bone.quaternion.copy(rotation(bone.parent).invert().multiply(q))
+      bone.updateMatrixWorld(true)
+    }
+    return true
+  }
   function capture(saved) {
     arms.forEach(alignHand)
     let halfWidthSq = 0, halfHeight = 0
@@ -385,6 +445,13 @@ clearance => {
     // stationary centre used for idle. A yaw cannot exceed the XZ radius.
     vrm.humanoid.update()
     player.scene.updateMatrixWorld(true)
+    if (bands) {
+      for (let pass=0; pass<5; pass++) {
+        if (!arms.map(clearSurface).some(Boolean)) break
+        vrm.humanoid.update()
+        player.scene.updateMatrixWorld(true)
+      }
+    }
     for (const [mesh,j] of silhouette.values()) {
       const p = mesh.getVertexPosition(j,point).applyMatrix4(mesh.matrixWorld).sub(center)
       halfWidthSq = Math.max(halfWidthSq,p.x*p.x+p.z*p.z)

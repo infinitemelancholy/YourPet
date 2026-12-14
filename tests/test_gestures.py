@@ -1,4 +1,5 @@
 import json
+from collections import Counter
 from pathlib import Path
 import struct
 import sys
@@ -14,6 +15,31 @@ from petgen.vrm_reference_motion import _write_vrma
 
 
 class GestureTest(unittest.TestCase):
+    def test_high_wrist_with_hidden_knuckles_scales_with_the_rig(self):
+        names = ['hips','head','leftShoulder','leftUpperArm','leftLowerArm','leftHand',
+                 'leftMiddleProximal','rightUpperArm','rightLowerArm','rightHand']
+        offsets = np.array([[0,0,0],[0,-.13,0],[.03,0,0],[.06,0,0],[.135,0,0],
+                            [.14,0,0],[.04,0,0],[-.09,0,0],[-.135,0,0],[-.14,0,0]])
+        points = [dict(name=k, x=x, y=y, score=.95) for k,x,y in
+                  [('left_eye',105,60),('right_eye',65,60),('left_shoulder',135,120),('left_wrist',145,45)]]
+        rows = [dict(ptsMs=i*40, observations=[dict(joints=points)]) for i in range(6)]
+        results = []
+        for scale in (.5, 1.8):
+            rig = dict(joint_names=names, joint_parents=np.array([-1,0,0,2,3,4,5,0,7,8]),
+                       joint_offsets=scale*offsets, face_plane=(np.zeros(3),scale*.1,scale*.06))
+            poses = np.tile(np.eye(3), (len(rows),len(names),1,1))
+            apply_gestures(rows, poses, rig, .45, Counter())
+            wrist = scale*offsets[2]
+            frame = np.eye(3)
+            for k in (2,3,4):
+                frame = frame @ poses[0,k]
+                wrist += frame @ rig['joint_offsets'][k+1]
+            self.assertLess(wrist[1],scale*offsets[1,1])
+            np.testing.assert_allclose(frame @ poses[0,5],np.eye(3),atol=1e-7)
+            np.testing.assert_allclose(poses[0,7:],np.tile(np.eye(3),(3,1,1)))
+            results.append(wrist/scale)
+        np.testing.assert_allclose(*results,atol=1e-7)
+
     def test_rotating_hand_keeps_opposite_paint_and_articulated_fingertips(self):
         rest = {'rightHand': np.array([0., 0., 0.])}
         form = dict(wrist='rightHand', tip=[0., 75., 0.], palmWidth=48., thumbSide=1,
@@ -44,7 +70,6 @@ class GestureTest(unittest.TestCase):
                      details=dict(face=face, left=dict(facing=x, direction=np.array([1.,0.,0.]), curls=[0.]*5)))
                 for i,x in enumerate(np.linspace(-1, 1, 17))]
         poses = np.tile(np.eye(3), (len(rows),len(names),1,1))
-        from collections import Counter
         counts = Counter()
         curves = apply_gestures(rows, poses, rig, .45, counts)
         self.assertEqual(counts['left3D'], len(rows))

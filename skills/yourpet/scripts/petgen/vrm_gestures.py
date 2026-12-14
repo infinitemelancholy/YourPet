@@ -106,60 +106,113 @@ def _articulate_fingers(side, sign, angles, times, poses, rig, axis):
             previous = rotation.transpose(0, 2, 1)
 
 
-def _reach_face(side, points, times, poses, world, rig, axis):
-    """Map the middle knuckle relative to the eyes, retaining both link lengths."""
+def _reach_hands(side, points, times, poses, world, rig, axis, pos, wrist_targets):
+    """Keep gestures relative to the face and shoulders, retaining both link lengths."""
     names, parents = rig['joint_names'], rig['joint_parents']
     upper, lower, hand, middle, head = [names.index(k) for k in
         (side+'UpperArm', side+'LowerArm', side+'Hand', side+'MiddleProximal', 'head')]
-    pos = np.zeros(world.shape[:2]+(3,))
-    for k, parent in enumerate(parents):
-        if parent >= 0:
-            pos[:, k] = pos[:, parent]+world[:, parent] @ rig['joint_offsets'][k]
     eye_offset, eye_width, lip_height = rig['face_plane']
     eyes = pos[:, head]+world[:, head] @ eye_offset
     corrections = []
+    paired = np.zeros((len(points), 2))
     for i, p in enumerate(points):
-        keys = ('left_eye', 'right_eye', side+'_hand_9', side+'_wrist', side+'_elbow')
-        if not all(k in p for k in keys):
-            corrections.append(None)
-            continue
-        left, right, knuckle, wrist, elbow = (p[k] for k in keys)
-        span = np.linalg.norm(left-right)
-        if span < 11 or wrist[1] > elbow[1]+.4*span:
-            corrections.append(None)
-            continue
-        relative = (knuckle-(left+right)*.5)/span
-        amount = np.clip((3.05-np.linalg.norm(relative))/1.12, 0., 1.)
-        if not amount:
-            corrections.append(None)
-            continue
-        target = eyes[i, :2]+relative*[eye_width*.79, lip_height]
         shoulder, joint, end, finger = pos[i, [upper, lower, hand, middle], :2]
-        reach = target-(finger-end)-shoulder
-        # At the brow, the wrist line is a more reliable height reference
-        # than finger length. Near the lips keep anchoring the knuckle.
-        level = (wrist[1]-(left[1]+right[1])*.5)/span
-        near_eye = np.clip(1.65-abs(level), 0., 1.)
-        # Include the radius of the rotating wrist as it clears the temple.
-        radius = np.linalg.norm(rig['joint_offsets'][middle])*.38
-        clearance = radius*np.clip(1.-level, 0., 1.)
-        reach[1] += near_eye*(eyes[i, 1]+level*lip_height-clearance-shoulder[1]-reach[1])
+        if wrist_targets[i] is not None:
+            amount, target = wrist_targets[i]
+            reach = target[side]-shoulder
+        else:
+            keys = ('left_eye', 'right_eye', side+'_hand_9', side+'_wrist', side+'_elbow')
+            if not all(k in p for k in keys):
+                corrections.append(None)
+                continue
+            left, right, knuckle, wrist, elbow = (p[k] for k in keys)
+            span = np.linalg.norm(left-right)
+            if span < 11 or wrist[1] > elbow[1]+.4*span:
+                corrections.append(None)
+                continue
+            relative = (knuckle-(left+right)*.5)/span
+            amount = np.clip((3.05-np.linalg.norm(relative))/1.12, 0., 1.)
+            if not amount:
+                corrections.append(None)
+                continue
+            target = eyes[i, :2]+relative*[eye_width*.79, lip_height]
+            reach = target-(finger-end)-shoulder
+            # At the brow, the wrist line is a more reliable height reference
+            # than finger length. Near the lips keep anchoring the knuckle.
+            level = (wrist[1]-(left[1]+right[1])*.5)/span
+            near_eye = np.clip(1.65-abs(level), 0., 1.)
+            # Include the radius of the rotating wrist as it clears the temple.
+            radius = np.linalg.norm(rig['joint_offsets'][middle])*.38
+            clearance = radius*np.clip(1.-level, 0., 1.)
+            reach[1] += near_eye*(eyes[i, 1]+level*lip_height-clearance-shoulder[1]-reach[1])
         a, b = joint-shoulder, end-joint
         la, lb = np.linalg.norm(a), np.linalg.norm(b)
         direction = np.arctan2(reach[1], reach[0])
         d = np.clip(np.linalg.norm(reach), abs(la-lb)+1.e-6, la+lb)
         def offset(v, length, other, sign):
+            # A link pointing down the optical axis has no in-plane direction.
+            if length == 0.:
+                return 0.
             angle = np.arccos(np.clip((length**2+d*d-other**2)/(2.*length*d), -1., 1.))
             delta = direction+sign*angle-np.arctan2(v[1], v[0])
             return np.arctan2(np.sin(delta), np.cos(delta))
         sign = np.sign(np.linalg.det([a,b]))
-        corrections.append(amount*np.clip([offset(a, la, lb, -sign), offset(b, lb, la, sign)], -.95, .95))
-    if not any(x is not None for x in corrections):
-        return
+        correction = amount*np.clip([offset(a, la, lb, -sign), offset(b, lb, la, sign)], -.95, .95)
+        if wrist_targets[i] is not None:
+            paired[i] = correction
+            corrections.append(np.zeros(2))
+        else:
+            corrections.append(correction)
     # Away from the face, return to the observed elbow and shoulder directions.
     turns = _sample(corrections, times, .045, np.zeros(2))
+    # Separated wrists are an observed release. Do not bridge a crossing
+    # through the next frames as if a hand had gone out of view.
+    if np.any(paired):
+        turns = turns+_sample(paired, times, .025, np.zeros(2))
     adjusted = [axis('z', turns[:, j]) @ world[:, k] for j, k in enumerate((upper, lower))]
-    poses[:, upper] = world[:, parents[upper]].transpose(0, 2, 1) @ adjusted[0]
+    parent = world[:, parents[upper]]
+    heights = []
+    for p in points:
+        keys = ('left_eye', 'right_eye', side+'_shoulder', side+'_wrist')
+        if not all(key in p for key in keys):
+            heights.append(None)
+            continue
+        left, right, shoulder, wrist = (p[key] for key in keys)
+        eye = .5*(left[1]+right[1])
+        height = shoulder[1]-eye
+        heights.append((eye-wrist[1])/height if height > 0. else None)
+    if any(t is not None and t > -.4 for t in heights):
+        level = _sample(heights, times, .027, -.4)
+        weight = np.clip((level+.4)/.27, 0., 1.)
+        shoulder = pos[:, upper]
+        if names[parents[upper]] == side+'Shoulder':
+            # The clavicle carries the pivot upwards and towards the face.
+            # Counter-rotate the upper arm to retain its world orientation.
+            sign = 1 if side == 'left' else -1
+            amount = _sample([None if t is None else np.clip(t+.28, 0., .62)
+                              for t in heights], times, .052, 0.)
+            swing = axis('z', -sign*amount) @ axis('y', -sign*.65*amount)
+            poses[:, parents[upper]] = poses[:, parents[upper]] @ swing
+            parent = parent @ swing
+            shoulder = pos[:, parents[upper]]+parent @ rig['joint_offsets'][upper]
+        # Keep the measured vertical reach when the palm is hidden. Share
+        # the change between both rigid links by their vertical leverage.
+        target = eyes[:, 1]-np.clip(level, -.4, 1.)*eye_width-shoulder[:, 1]
+        links = np.stack([frame @ rig['joint_offsets'][j]
+                          for frame, j in zip(adjusted, (lower, hand))], axis=1)
+        goal = (1.-weight)*links[:, :, 1].sum(axis=1)+weight*target
+        for _ in range(4):
+            delta = goal-links[:, :, 1].sum(axis=1)
+            gradient = np.cross(links, [0., 1., 0.])
+            scale = (gradient**2).sum(axis=(1, 2))+(.15*eye_width)**2
+            step = gradient*(delta/scale)[:, None, None]
+            for j in range(2):
+                change = Rotation.from_rotvec(step[:, j]).as_matrix()
+                links[:, j] = (change @ links[:, j, :, None])[:, :, 0]
+                adjusted[j] = change @ adjusted[j]
+    elif not any(x is not None for x in corrections):
+        return
+    poses[:, upper] = parent.transpose(0, 2, 1) @ adjusted[0]
     poses[:, lower] = adjusted[0].transpose(0, 2, 1) @ adjusted[1]
     poses[:, hand] = adjusted[1].transpose(0, 2, 1) @ world[:, lower] @ poses[:, hand]
 
@@ -195,6 +248,36 @@ def apply_gestures(rows, poses, rig, threshold, counts):
         world[:, head] = axis('z', delta) @ world[:, head]
         poses[:, head] = world[:, parents[head]].transpose(0, 2, 1) @ world[:, head]
 
+    if 'face_plane' in rig:
+        pos = np.zeros(world.shape[:2]+(3,))
+        for k, parent in enumerate(parents):
+            if parent >= 0:
+                pos[:, k] = pos[:, parent]+world[:, parent] @ rig['joint_offsets'][k]
+        wrist_targets = [None]*len(points)
+        arms = [names.index(s+'UpperArm') for s in ('left', 'right')]
+        keys = ('left_shoulder', 'right_shoulder', 'left_wrist', 'right_wrist')
+        cropped = not any('left_ankle' in p or 'right_ankle' in p for p in points)
+        for i, p in enumerate(points):
+            if not all(k in p for k in keys):
+                continue
+            ls, rs, lw, rw = (p[k] for k in keys)
+            span = ls-rs
+            width = np.linalg.norm(span)
+            if width == 0.:
+                continue
+            amount = (rw-lw) @ span/(.2*width**2)
+            if cropped:
+                # Without leg support the motion has only the projected
+                # arm angles. Anchor both wrists in the shoulder frame,
+                # retaining the knuckle anchor for reaches up to the face.
+                below = min(lw[1]-ls[1], rw[1]-rs[1])
+                amount = max(amount, below/(.3*width))
+            if amount <= 0.:
+                continue
+            a, b = pos[i, arms, :2]
+            ratio = np.linalg.norm(a-b)/width
+            center = .5*(a+b)-ratio*.5*(ls+rs)
+            wrist_targets[i] = min(1., amount), dict(left=center+ratio*lw, right=center+ratio*rw)
     for side, sign in [('left', 1), ('right', -1)]:
         hand = names.index(side+'Hand')
         lower = world[:, parents[hand]]
@@ -243,5 +326,5 @@ def apply_gestures(rows, poses, rig, threshold, counts):
         if side+'IndexProximal' in names and any(a is not None for a in fingers):
             _articulate_fingers(side, sign, fingers, times, poses, rig, axis)
         if 'face_plane' in rig and side+'MiddleProximal' in names:
-            _reach_face(side, points, times, poses, world, rig, axis)
+            _reach_hands(side, points, times, poses, world, rig, axis, pos, wrist_targets)
     return expressions

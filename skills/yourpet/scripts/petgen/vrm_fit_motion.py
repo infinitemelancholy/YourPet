@@ -154,7 +154,7 @@ def _bindings(doc):
     return result
 
 
-def _times(duration, source_times):
+def _times(duration, source_times, *, spacing=.25/RATE):
     if duration <= 0:
         raise ValueError('The source motion has no duration')
     times = [struct.unpack('<f', struct.pack('<f', i / RATE))[0]
@@ -166,7 +166,7 @@ def _times(duration, source_times):
     grid = []
     for time in nominal:
         index = bisect_left(authored,time)
-        if all(abs(key-time) > .25/RATE for key in authored[max(0,index-1):index+1]):
+        if all(abs(key-time) > spacing for key in authored[max(0,index-1):index+1]):
             grid.append(time)
     return sorted(set(grid) | set(authored)), len(nominal), len(authored)
 
@@ -974,7 +974,9 @@ def _front_fit(worker, outfit, action, bindings, motion, clearance, wrist_lifts)
             return started, info
 
         started, info = prepare()
-        times, regular, authored = _times(started['duration'], started['sourceTimes'])
+        # This pass solves positions independently. Include the actual export
+        # instants: interpolating between two clear poses can clip a finger.
+        times, regular, authored = _times(started['duration'], started['sourceTimes'], spacing=1e-6)
         measured = []
         for i in range(0, len(times), AUTHORING_BATCH):
             measured.extend(page.evaluate('q=>frontBatch(q)', dict(times=times[i:i+AUTHORING_BATCH])))
