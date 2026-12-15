@@ -159,6 +159,21 @@ class ChatMotionTest(unittest.TestCase):
         np.testing.assert_allclose(np.linalg.norm(left, axis=1), .7)
         np.testing.assert_allclose(np.linalg.norm(right, axis=1), .7)
 
+    def test_stance_turning_through_a_rear_view_preserves_the_leg_chains(self):
+        names = ['hips'] + [s+b for s in ('left','right') for b in ('UpperLeg','LowerLeg','Foot')]
+        rest = [[0,0,0]] + [[x,y,0] for x in (.12,-.12) for y in (0.,.09,.18)]
+        rig = dict(joint_names=names, joint_rest=np.array(rest),
+                   foot_boxes=np.array([[[0.,.02,.01],[.085,.04,.09]]]*2))
+        angles = np.linspace(0, 2*np.pi, 31)
+        yaw = Rotation.from_euler('y', angles).as_matrix()
+        worlds = np.repeat(yaw[:, None], len(names), axis=1)
+        ankles = np.zeros((len(yaw), 2, 2))
+        ankles[:, :, 0] = np.cos(angles)[:, None]*[28., -28.]
+        soles = _space_steps(worlds, rig, ankles, 200., None, 1/30, toe_out=False)
+        for chain in worlds.transpose(1,0,2,3):
+            np.testing.assert_allclose(chain, yaw, atol=1e-12)
+        np.testing.assert_allclose(soles[:, 0], yaw @ [0.,.06,.01], atol=1e-12)
+
     def test_turned_shoe_corners_clear_during_a_short_approach(self):
         names = ['hips'] + [s+b for s in ('left','right') for b in ('UpperLeg','LowerLeg','Foot')]
         rig = dict(joint_names=names,

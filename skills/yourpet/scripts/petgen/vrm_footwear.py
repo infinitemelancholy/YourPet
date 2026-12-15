@@ -73,10 +73,16 @@ def space_steps(worlds, rig, ankles, scale, contact, dt, *, toe_out=True):
     centres, radii = rig['foot_boxes'].transpose(1, 0, 2)
     offsets = np.einsum('nsij,sj->nsi', axes, centres)
     shoes = hips + legs + offsets
-    gap = shoes[:, 0] - shoes[:, 1]
+    # A rear view reverses the screen ordering of an ordinary stance. Work
+    # in the pelvis heading throughout the pass, keeping vertical world-up.
+    # The tilt of the hips must not tilt the support plane.
+    yaw = np.arctan2(-worlds[:, 0, 2, 0], worlds[:, 0, 0, 0])
+    heading = Rotation.from_euler('y', yaw).as_matrix()
+    local = heading.transpose(0, 2, 1)
+    gap = np.einsum('nij,nj->ni', local, shoes[:, 0]-shoes[:, 1])
     # A corner of a turned shoe can project beyond the inscribed ellipsoid.
-    # Project the entire local box along each world axis.
-    extent = np.einsum('nsij,sj->nsi', np.abs(axes), radii).sum(axis=1)
+    # Project the complete shoe box along the same axes as the gap.
+    extent = np.einsum('nsij,sj->nsi', np.abs(local[:, None] @ axes), radii).sum(axis=1)
     width, height, depth = extent.T
     near = np.clip((1.08-np.abs(gap[:, 1])/height)/.45, 0., 1.)
 
@@ -85,7 +91,7 @@ def space_steps(worlds, rig, ankles, scale, contact, dt, *, toe_out=True):
     # A cropped shot supplies no crossing or support cue. In that case the
     # model's own projected boxes still determine the lateral separation.
     delta = ankles[:, 0]-ankles[:, 1] if ankles is not None else np.zeros((len(worlds), 2))
-    crossed = delta[:, 0] < -.035*scale
+    crossed = delta[:, 0]*heading[:, 0, 0] < -.035*scale
     span = maximum_filter1d(crossed, size=2*round(.12/dt)+1)
     events, count = label(span)
     lead = np.bincount(events, weights=crossed*delta[:, 1])
@@ -124,7 +130,8 @@ def space_steps(worlds, rig, ankles, scale, contact, dt, *, toe_out=True):
     # Rotating a bent leg also changes ankle height. Check clearance
     # *after* this rotation, as a pass can bring both soles level.
     def project():
-        horizontal = legs[:, :, ::2] + fraction[:, :, None]*correction[:, None, :]
+        shift = np.einsum('nij,nj->ni', heading[:, ::2, ::2], correction)
+        horizontal = legs[:, :, ::2] + fraction[:, :, None]*shift[:, None, :]
         ratio = np.linalg.norm(horizontal, axis=2)/length
         target = legs.copy()
         target[:, :, ::2] = horizontal/np.maximum(1., ratio/.97)[:, :, None]
@@ -134,7 +141,7 @@ def space_steps(worlds, rig, ankles, scale, contact, dt, *, toe_out=True):
 
     target = project()
     predicted = hips + target + offsets
-    separation = predicted[:, 0]-predicted[:, 1]
+    separation = np.einsum('nij,nj->ni', local, predicted[:, 0]-predicted[:, 1])
     remaining = 1.04*extent - np.abs(separation)
     # A separated pair on the opposite side of a crossing still collides
     # between samples. Preserve the lead while their heights and lateral
