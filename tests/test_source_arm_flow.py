@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/yourpet/scripts'))
-from petgen.source_arm_flow import SourceArmFlow
+from petgen.source_arm_flow import SelectedArmFlow, SourceArmFlow
 
 
 def _source_frames():
@@ -68,3 +68,37 @@ def test_unverified_wrist_keeps_raw_observation(break_kind):
         flow.observe(image, frame)
     assert flow.finish(frames, excluded_frame_ids=excluded)['changedFrames'] == 0
     assert frames == original
+
+
+@pytest.mark.parametrize('boundary', ['continuous', 'cut', 'new-actor', 'blank'])
+def test_selected_hand_traces_through_overlap_only_with_matching_pixels(boundary):
+    texture = np.random.default_rng(2).integers(0, 256, (190, 240), dtype=np.uint8)
+    flow = SelectedArmFlow()
+    samples = []
+    for i in range(6):
+        image = np.roll(texture, 2*i, axis=1)
+        if boundary == 'blank' and i == 2:
+            image[:] = 0
+        points = dict(left_eye=(110, 60), right_eye=(90, 60), left_elbow=(144, 102),
+                      left_wrist=(138, 57 if i >= 3 else 145), left_hand_0=(138, 58))
+        joints = {key: dict(name=key, x=x+2*i, y=y, score=.9) for key,(x,y) in points.items()}
+        if i == 2:
+            joints['left_wrist'].update(score=.3, worldXYZ=[1.,2.,3.])
+        actor = dict(actorTrackId='b' if boundary == 'new-actor' and i >= 3 else 'a')
+        row = dict(sourceFrameId=str(i), ptsMs=i*40, durationMs=40, observations=[actor],
+                   shotId=int(boundary == 'cut' and i >= 3),
+                   details=dict(overlapFrame=(image, 1.), left={}, body={'leftArm': {}}))
+        flow.observe(row, joints, .45)
+        samples.append((row, joints))
+    row, p = samples[2]
+    if boundary == 'continuous':
+        assert flow.events[0]['frames'] == 3
+        assert p['left_wrist']['y'] == pytest.approx(57., abs=.2)
+        assert p['left_wrist']['x'] == pytest.approx(142., abs=.2)
+        assert p['left_wrist']['detector']['worldXYZ'] == [1.,2.,3.]
+        assert 'worldXYZ' not in p['left_wrist']
+        assert p['left_hand_0']['score'] == 0.
+        assert row['details'] == {'body': {}}
+    else:
+        assert not flow.events
+        assert p['left_wrist']['y'] == 145

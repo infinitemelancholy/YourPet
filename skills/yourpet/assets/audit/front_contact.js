@@ -56,23 +56,8 @@ clearance => {
   const rotation = b => b.getWorldQuaternion(b.quaternion.clone())
   // A painted eye may move with an independent head or with the torso.
   // Follow the skinned surface in both cases.
-  const eyes = []
+  const eyeLevel = reviewEyeLevel(clearance?.face)
   const integrated = reviewMeshes.some(({mesh})=>mesh.material.name==='body front')
-  if (clearance?.face) for (const {mesh} of reviewMeshes) {
-    if (!['body front','head front'].includes(mesh.material.name)) continue
-    const uv = mesh.geometry.attributes.uv
-    const {width, height} = mesh.material.map.image
-    for (const k of [0,2]) {
-      const x = clearance.face[k]/width, y = clearance.face[k+1]/height
-      let best = Infinity, index = 0
-      for (let i=0; i<uv.count; i++) {
-        const d = (uv.getX(i)-x)**2+(uv.getY(i)-y)**2
-        if (d < best) { best = d; index = i }
-      }
-      eyes.push(() => mesh.getVertexPosition(index,point).applyMatrix4(mesh.matrixWorld).y)
-    }
-    break
-  }
   // On a continuous, fingerless arm a palm as thick as the forearm is
   // long has no thin wrist at which to twist. Keep its round end intact.
   const mitt = arms.map(([,lower,hand],i) => {
@@ -337,18 +322,23 @@ clearance => {
       elbow.add(change).sub(origin).setLength(upperLength).add(origin)
     }
     wrist.sub(elbow).setLength(lowerLength).add(elbow)
-    if (bands && brow && (headWeight || integrated)) {
-      // The circular sleeve bound can be wider than the actual cuff.
-      // Recover elevation within the arm's two fixed lengths before the
-      // final pass against the posed surfaces.
-      const gap = up.dot(probe.subVectors(goal,wrist))
-      if (gap>0) {
-        const a = elbow.clone().sub(origin), b = wrist.clone().sub(elbow)
+    if (bands && brow) {
+      // Depth clearance can consume the entire reach before the sleeve
+      // even touches the head. Share the remaining height error between
+      // the two rigid links, then check the actual skinned surfaces.
+      const target = up.dot(wrist) + brow*up.dot(probe.subVectors(goal,wrist))
+      const a = elbow.clone().sub(origin), b = wrist.clone().sub(elbow)
+      for (let pass=0; pass<4; pass++) {
+        const gap = target-up.dot(wrist)
+        if (Math.abs(gap)<.01*size) break
         const da = up.clone().addScaledVector(a,-up.dot(a)/a.lengthSq())
         const db = up.clone().addScaledVector(b,-up.dot(b)/b.lengthSq())
-        const amount = Math.min(.35*upperLength,brow*gap/(da.lengthSq()+db.lengthSq()+.04))
-        elbow.copy(a.addScaledVector(da,amount).setLength(upperLength)).add(origin)
-        wrist.copy(b.addScaledVector(db,amount).setLength(lowerLength)).add(elbow)
+        const limit = .35*upperLength
+        const amount = Math.max(-limit,Math.min(limit,gap/(da.lengthSq()+db.lengthSq()+.04)))
+        a.addScaledVector(da,amount).setLength(upperLength)
+        b.addScaledVector(db,amount).setLength(lowerLength)
+        elbow.copy(a).add(origin)
+        wrist.copy(b).add(elbow)
       }
     }
     joint.copy(elbow.applyMatrix4(chest.matrixWorld)).sub(shoulder)
@@ -356,19 +346,27 @@ clearance => {
   }
   // Solve two rigid links in the plane transported from the source pose.
   // Spend reach on clearance first, reducing the lateral component if needed.
-  function apply(arm, advance, side, brow, restore){
+  function apply(arm, advance, side, [level, weight], restore){
     if (!clearance && advance<1e-6) return
     const [upper,lower,hand]=arm
     const u=position(upper), e=position(lower), w=position(hand)
     const saved=rotation(hand), a=e.distanceTo(u), b=w.distanceTo(e)
     const source=w.clone().sub(u)
     const target=source.clone().addScaledVector(facing,advance)
-    if (brow && eyes.length) {
-      // Trade horizontal reach for height only during a measured high
-      // gesture. Leave room for elbow flexion and the torso contact pass.
+    // Track the approach and release as well as the high point. A wrist
+    // just above the brow still needs the full shoulder-to-eye distance.
+    // Blend from below the shoulder. Switching on only at the temple
+    // makes a short arm jump most of its length in a single video frame.
+    const approach = Math.min(1,Math.max(0,(level+1.65)/1.45))
+    const brow = eyeLevel ? weight*approach*approach*(3-2*approach) : 0
+    if (brow) {
       const reach = a+b
-      const rise = Math.min(.97*reach,(eyes[0]()+eyes[1]())*.5-u.y+.035*reach)
-      if (rise > target.y) {
+      const span = eyeLevel()-u.y
+      const unit = level < 0 ? Math.max(span,.38*reach) : .38*reach
+      const rise = Math.max(-.97*reach,Math.min(.97*reach,span+unit*level))
+      // The clearance advance has a vertical component when leaning.
+      // Compare to the original wrist before allocating any depth.
+      if (rise > source.y || level <= 0) {
         const raised = target.clone()
         raised.y = 0
         raised.clampLength(0,Math.sqrt((.99*reach)**2-rise**2))
@@ -535,7 +533,7 @@ clearance => {
     const extent = [Math.sqrt(halfWidthSq),halfHeight].map(d=>Math.ceil(2000*d/height)/1000)
     return {values,changed,extent}
   }
-  window.frontBatch = ({times,distances,lifts,checkCrossing}) => times.map((time,i)=>{
+  window.frontBatch = ({times,distances,levels,checkCrossing}) => times.map((time,i)=>{
     if (time>motionFit.last) player.step(time-motionFit.last)
     motionFit.last=time
     if (Math.abs(player.snapshot().time-time)>1e-6) throw new Error('Source pose was skipped')
@@ -553,7 +551,7 @@ clearance => {
     facing.set(0,0,1).transformDirection(chest.matrixWorld)
     const saved=arms.map(chain=>chain.map(b=>b.quaternion.clone().normalize()))
     const original = bands && !checkCrossing && arms.map(chain=>position(chain[2]))
-    arms.forEach((arm,side)=>apply(arm,distances[i][side],side,lifts[i][side]))
+    arms.forEach((arm,side)=>apply(arm,distances[i][side],side,levels[i][side]))
     if (checkCrossing) {
       arms.forEach(alignHand)
       const offsets = arms.map(crossing)
@@ -580,7 +578,7 @@ clearance => {
         const error = source.clone().sub(delta).clampLength(0,width).multiplyScalar(overlap)
         arms.forEach((chain,s)=>chain.forEach((b,j)=>b.quaternion.copy(saved[s][j])))
         player.scene.updateMatrixWorld(true)
-        arms.forEach((arm,s)=>apply(arm,distances[i][s],s,lifts[i][s],{
+        arms.forEach((arm,s)=>apply(arm,distances[i][s],s,levels[i][s],{
           weight:overlap,
           target:original[s].addScaledVector(error,s ? -.85 : .85)
         }))

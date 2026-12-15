@@ -15,6 +15,43 @@ from petgen.vrm_reference_motion import _write_vrma
 
 
 class GestureTest(unittest.TestCase):
+    def test_smoothing_keeps_clear_blink_contact_without_forcing_blur_or_downward_gaze(self):
+        names = ['hips', 'head', 'leftLowerArm', 'leftHand', 'rightLowerArm', 'rightHand']
+        rig = dict(joint_names=names, joint_parents=np.array([-1,0,0,2,0,4]),
+                   joint_offsets=np.zeros((len(names),3)))
+        face = dict.fromkeys(DETAILS, 0.)
+        for side in ('Left', 'Right'):
+            face.update({'eyeLook'+key+side: 0. for key in ('Up', 'Down', 'In', 'Out')})
+        face.update(eyeBlinkLeft=0., eyeBlinkRight=0., apertureLeft=.33, apertureRight=.33,
+                    lipGap=0., jawOpen=0., eyeDetail=.22)
+        closed = dict(face, apertureLeft=.06, apertureRight=.09, eyeBlinkLeft=.61, eyeBlinkRight=.58)
+        faces = [face, closed, face, dict(closed, eyeDetail=.12), face,
+                 dict(closed, apertureRight=.19, eyeLookDownRight=.77), face]
+        rows = [dict(ptsMs=i*33, observations=[dict(joints=[])], details=dict(face=f))
+                for i,f in enumerate(faces)]
+        poses = np.tile(np.eye(3), (len(rows),len(names),1,1))
+        lids = apply_gestures(rows, poses, rig, .45, Counter())[:, :2]
+        np.testing.assert_array_equal(lids[1], [1., 1.])
+        self.assertLess(lids[3].max(), .5)
+        self.assertLess(lids[5].max(), .95)
+        self.assertGreater(lids[2].min(), 0.)
+
+    def test_fingerless_reach_raises_the_socket_without_rotating_the_arm_in_world_space(self):
+        names = ['hips','head','leftShoulder','leftUpperArm','leftLowerArm','leftHand',
+                 'rightUpperArm','rightLowerArm','rightHand']
+        offsets = np.array([[0,0,0],[0,-.3,0],[.09,.07,.04],[.16,-.07,.08],[.18,0,0],
+                            [.17,0,0],[-.2,0,0],[-.18,0,0],[-.17,0,0]])
+        rig = dict(joint_names=names, joint_parents=np.array([-1,0,0,2,3,4,0,6,7]), joint_offsets=offsets)
+        joints = [dict(name=k, x=10, y=y, score=.95) for k,y in
+                  [('left_eye',60), ('right_eye',60), ('left_shoulder',120), ('left_wrist',43)]]
+        rows = [dict(ptsMs=i*40, observations=[dict(joints=joints)]) for i in range(6)]
+        poses = np.tile(np.eye(3), (len(rows),len(names),1,1))
+        apply_gestures(rows, poses, rig, .45, Counter())
+        shoulder, upper = poses[0,2:4]
+        self.assertLess((shoulder @ offsets[3])[1],offsets[3,1])
+        np.testing.assert_allclose(shoulder @ upper, np.eye(3), atol=1e-7)
+        np.testing.assert_allclose(poses[0,4:],np.tile(np.eye(3),(5,1,1)))
+
     def test_high_wrist_with_hidden_knuckles_scales_with_the_rig(self):
         names = ['hips','head','leftShoulder','leftUpperArm','leftLowerArm','leftHand',
                  'leftMiddleProximal','rightUpperArm','rightLowerArm','rightHand']

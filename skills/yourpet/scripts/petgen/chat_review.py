@@ -1,8 +1,8 @@
 """Check the generated mesh in desktop-sized playback before offering installation."""
-from bisect import bisect_left
 from statistics import median
 
 from .project import SKILL_ROOT
+from .vrm_export import nearest_sample
 from .vrm_part_review import OPEN_PLAYER, _review_page
 
 
@@ -11,12 +11,13 @@ class WristReview:
 
     def __init__(self):
         self.observations = []
-        self.lifts = []
+        self.levels = []
+        self.detector = []
 
     def observe(self, time, joints, threshold):
         visible = {k: v['y'] for k, v in joints.items() if v['score'] >= threshold}
-        lift = [0., 0.]
-        self.lifts.append((time, lift))
+        levels = [None, None]
+        self.levels.append((time, levels))
         if 'left_eye' not in visible or 'right_eye' not in visible:
             return
         eye = (visible['left_eye'] + visible['right_eye']) / 2
@@ -24,19 +25,26 @@ class WristReview:
             wrist = visible.get(side + '_wrist')
             shoulder = visible.get(side + '_shoulder', eye)
             if wrist is not None and shoulder > eye:
+                previous = joints[side+'_wrist'].get('detector')
+                if previous is None:
+                    self.detector.append((time, i, wrist < eye))
+                elif previous['score'] >= threshold:
+                    self.detector.append((time, i, previous['y'] < eye))
                 self.observations.append((time, i, wrist < eye))
-                # Ease into a high reach over the first 5% of the measured
-                # shoulder-to-eye distance above the eyes.
-                lift[i] = min(1., max(0., (eye-wrist) / (.05*(shoulder-eye))))
+                levels[i] = (eye-wrist) / (shoulder-eye)
 
     def compare(self, times, poses):
+        result = self._compare(times, poses, self.observations)
+        if self.detector != self.observations:
+            result['beforeTracking'] = self._compare(times, poses, self.detector)
+        return result
+
+    @staticmethod
+    def _compare(times, poses, observations):
         usable, raised, missed, extra = [[0, 0] for _ in range(4)]
         first = None
-        for time, side, high in self.observations:
-            # The export replaces its last regular sample with the terminal pose.
-            j = min(bisect_left(times, time), len(times)-1)
-            if j and time-times[j-1] < times[j]-time:
-                j -= 1
+        for time, side, high in observations:
+            j = nearest_sample(times, time)
             usable[side] += 1
             raised[side] += high
             if high != poses[j][side]:

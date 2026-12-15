@@ -11,7 +11,7 @@ from petgen.chat_review import WristReview
 from petgen.vrm_dance import _support_track, articulate
 from petgen.vrm_footwear import shared_foot_boxes, space_steps as _space_steps
 from petgen.vrm_export import frame_count
-from petgen.vrm_fit_motion import _lift_envelope, _paired_reach
+from petgen.vrm_fit_motion import _wrist_envelope, _paired_reach
 from petgen.vrm_reference_motion import _arm_support, _direction_coverage, _steady_directions
 
 
@@ -33,16 +33,35 @@ class ChatMotionTest(unittest.TestCase):
 
     def test_brow_reach_follows_each_wrist_and_releases_during_a_gap(self):
         wrists = WristReview()
-        for time, height in [(0., 70), (.04, 44), (.08, 44), (.32, 47)]:
+        for time, height in [(0., 70), (2/60, 44), (5/60, 44), (19/60, 47)]:
             points = dict(left_eye=48, right_eye=52, left_shoulder=150, right_shoulder=150,
                           left_wrist=height, right_wrist=32)
             wrists.observe(time, {k: dict(y=y, score=.2 if k == 'right_wrist' else 1.)
                                   for k, y in points.items()}, .45)
-        clock = [0., .02, .04, .06, .08, .20, .32]
-        cue = _lift_envelope(clock, wrists.lifts)
-        np.testing.assert_allclose([l for l, _ in cue], [0., .5, 1., 1., 1., 0., .6])
-        self.assertFalse(any(r for _, r in cue))
-        self.assertEqual(_lift_envelope(clock, ()), [[0., 0.]] * len(clock))
+        clock = [0., 1/60, 2/60, 3/60, 5/60, 5/60+.04, .20, 19/60]
+        cue = np.array(_wrist_envelope(clock, wrists.levels))
+        np.testing.assert_allclose(cue[:,0,0], [-.2, -.07, .06, .06, .06, .06, 0., .03])
+        np.testing.assert_allclose(cue[:,0,1], [1., 1., 1., 1., 1., .5, 0., 1.])
+        self.assertFalse(cue[:,1].any())
+        self.assertFalse(np.any(_wrist_envelope(clock, ())))
+        # A falling wrist is still just above the eyes on its last high
+        # exposure. The output tick is a few milliseconds later.
+        levels = [(.0099, [.007, None]), (.0433, [-.12, None])]
+        cue = _wrist_envelope([1/60, 2/60, 3/60], levels)
+        np.testing.assert_allclose([p[0][0] for p in cue], [.007, -.0565, -.12])
+
+    def test_half_frame_wrist_and_terminal_pose_use_the_export_clock(self):
+        # 16 fps sampled at 60 fps puts the sixth exposure at 22.5 ticks.
+        times = [i/60 for i in range(29)] + [.50]
+        samples = [(5/16, [.14, None]), (6/16, [.028, None]), (7/16, [-.45, None]),
+                   (.49, [.4, None])]
+        cue = _wrist_envelope(times, samples)
+        self.assertAlmostEqual(cue[23][0][0], .028)
+        self.assertAlmostEqual(cue[-1][0][0], .4)
+        wrists = WristReview()
+        wrists.observations = [(t, 0, pair[0] > 0) for t, pair in samples]
+        poses = [[level > 0 for level, _ in row] for row in cue]
+        self.assertIsNone(wrists.compare(times, poses)['firstReviewSeconds'])
 
     def test_cuff_contact_keeps_one_solution_across_the_gesture(self):
         # A few tightly spaced source keys must not produce a wrist jump.

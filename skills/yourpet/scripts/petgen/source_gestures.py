@@ -60,6 +60,14 @@ def details(video, root=DATA_ROOT):
             if frame.index != row['index'] or frame.source_frame_id != row['sourceFrameId']:
                 raise ValueError('Gesture measurements do not match the source frame')
             result = {}
+            if len(row['observations']) > 1:
+                # Keep just the luminance needed to follow an arm through
+                # overlap. The selected track consumes these frames in order.
+                scale = min(1., 960./max(frame.rgb.shape[:2]))
+                gray = cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2GRAY)
+                if scale < 1.:
+                    gray = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+                result['overlapFrame'] = (gray, scale)
             if depth and any(joints.get(side+'_ankle', {}).get('score', 0.) >= threshold
                              for side in ('left', 'right')):
                 body = {}

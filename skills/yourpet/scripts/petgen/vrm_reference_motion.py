@@ -79,7 +79,7 @@ def _prepare_row(row, index, image_size):
         raise ValueError(f"Explicit selection at {row['sourceFrameId']} needs a detected person")
     width, height = image_size
     joints = {
-        joint['name']: (joint if 0 <= joint['x'] < width and 0 <= joint['y'] < height else {**joint, 'score': 0.})
+        joint['name']: (dict(joint) if 0 <= joint['x'] < width and 0 <= joint['y'] < height else {**joint, 'score': 0.})
         for joint in person['joints']
     }
     landmarks = ('left_hip', 'right_hip', 'left_shoulder', 'right_shoulder')
@@ -353,6 +353,8 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
     source_breaks = set()
     start = float(frames[0]['ptsMs'])
     stabilize = stabilize or weight_shift
+    from .source_arm_flow import SelectedArmFlow
+    flow = SelectedArmFlow(reviewed_selection=selection is not None)
     for _, group in groupby(frames, key=lambda frame: frame['shotId']):
         chosen = []
         for row in group:
@@ -380,16 +382,20 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
             prepared, joints = _prepare_row(row, index, (row['width'], row['height']))
             if measure is not None:
                 prepared['details'] = measure(row, joints, score_threshold)
+                flow.observe(prepared, joints, score_threshold)
             chosen.append(prepared)
             if weight_shift:
                 selected[frame_id] = prepared
-                for chain in prepared.get('details', {}).get('body', {}):
-                    detail_counts[chain+'Body3D'] += 1
-            if on_pose is not None:
-                on_pose((row['ptsMs']-start)/1000., joints, score_threshold)
 
         if not chosen:
             continue
+        for prepared in chosen:
+            if weight_shift:
+                for chain in prepared.get('details', {}).get('body', {}):
+                    detail_counts[chain+'Body3D'] += 1
+            if on_pose is not None:
+                joints = {p['name']: p for p in prepared['observations'][0]['joints']}
+                on_pose((prepared['ptsMs']-start)/1000., joints, score_threshold)
         support = _arm_support(chosen, score_threshold) if weight_shift else {}
         motion = compile_observed_motion(chosen, rig, joint_map, observation_indices=[0] * len(chosen),
                                          score_threshold=score_threshold, sample_mode='source-continuous',
@@ -409,6 +415,10 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
             states.update(dict.fromkeys(evidence.get('supportedParentRotations', ()), 'supported'))
             for cue in evidence.get('sourceLimbConfidenceSupport', ()):
                 states[cue['joint']] = 'supported'
+            for side in chosen[i].get('trackedArms', ()):
+                for name in (side+'UpperArm', side+'LowerArm'):
+                    if states.get(name) == 'direct':
+                        states[name] = 'supported'
             directions[evidence['sourceFrameId']] = states
             if weights is not None:
                 # Avoid pulling a measured gesture toward a nearby stale pose.
@@ -487,6 +497,11 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
                            np.array(faces) if detail_counts['face'] else None)
     bones = [name for name in joint_map if name.endswith(('Arm', 'Leg'))]
     coverage = _direction_coverage(frames, directions, start, bones, source_breaks)
+    if flow.events:
+        coverage['trackedArms'] = flow.events
+        first = (min(event['startMs'] for event in flow.events)-start)/1000.
+        if coverage['firstReviewSeconds'] is None or first < coverage['firstReviewSeconds']:
+            coverage['firstReviewSeconds'] = first
     return dict(output=str(output), sha256=sha256(output), modelSha256=sha256(model),
                 observationSha256=sha256(observations), durationSeconds=source_times[-1],
                 animationChannels=animated, directionCoverage=coverage, **source)

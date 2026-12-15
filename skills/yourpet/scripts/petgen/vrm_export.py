@@ -1,5 +1,6 @@
 """Export a verified VRM release through the preview's fixed animation clock."""
 
+from bisect import bisect_left
 import json
 import math
 from pathlib import Path
@@ -81,6 +82,14 @@ def frame_count(duration, fps):
     nearest = math.floor(duration * fps + .5)
     quantized = struct.unpack('<f', struct.pack('<f', nearest / fps))[0]
     return max(2, nearest if quantized == duration else math.ceil(duration * fps))
+
+
+def nearest_sample(times, time):
+    """Match an exposure to a displayed pose, including the terminal sample."""
+    index = min(bisect_left(times, time), len(times)-1)
+    if index and time-times[index-1] < times[index]-time:
+        index -= 1
+    return index
 
 
 def export_video(library, revision, outfit, action, output, width=1920, height=1080, fps=60):

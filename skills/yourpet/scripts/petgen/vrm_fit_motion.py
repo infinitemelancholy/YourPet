@@ -11,6 +11,7 @@ import struct
 from tempfile import TemporaryDirectory
 
 from .project import SKILL_ROOT, sha256
+from .vrm_export import frame_count, nearest_sample
 from .vrm_library import build, parse_glb, verify
 from .vrm_part_review import OPEN_PLAYER, _review_page
 from .windows_paths import copyfile, native
@@ -945,25 +946,61 @@ def _paired_reach(times, frames):
     return chosen, restored
 
 
-def _lift_envelope(times, observations):
-    """Ease measured wrist heights over the surrounding animation keys."""
-    weights = [[0., 0.] for _ in times]
-    # Adjacent samples form one smooth curve. Limit the support of each
-    # measurement so a missing actor cannot hold a wrist up indefinitely.
-    for i, (time, lift) in enumerate(observations):
-        if not any(lift):
-            continue
+def _wrist_envelope(times, observations):
+    """Interpolate signed heights and fade their influence at missing observations."""
+    samples = [[[0., 0.], [0., 0.]] for _ in times]
+    # The nearest exported frame carries the gesture of each exposure.
+    # Keep finer source timing if more than one exposure maps to a tick.
+    clock = [i/RATE for i in range(frame_count(times[-1], RATE)-1)] + [times[-1]]
+    ticks = [nearest_sample(clock, t) for t, _ in observations]
+    if all(a < b for a, b in zip(ticks, ticks[1:])):
+        observations = [(clock[tick], levels) for tick, (_, levels) in zip(ticks, observations)]
+    # Very fast lifts run out of reach abruptly on short arms. Smooth
+    # the approach within the interval in which the elbow can unfold.
+    # Keep the observed side of the eyes and the height of a full reach.
+    filtered = []
+    for i, (t, levels) in enumerate(observations):
+        pair = list(levels)
+        if 0 < i < len(observations)-1:
+            a, prev = observations[i-1]
+            b, following = observations[i+1]
+            if b-a <= .10:
+                for side, x in enumerate(levels):
+                    left, right = prev[side], following[side]
+                    if None in (left, x, right) or not -1.65 < x < .65:
+                        continue
+                    rate = max(abs(x-left)/(t-a), abs(right-x)/(b-t))
+                    mix = min(1., max(0., (rate-8.)/10.))
+                    lo, hi = (max(-1.65, min(.65, v)) for v in (left, right))
+                    mean = .5*(x + ((b-t)*lo + (t-a)*hi)/(b-a))
+                    if mean*x > 0.:
+                        pair[side] += mix*(mean-x)
+        filtered.append((t, pair))
+    observations = filtered
+    # Limit the support of each measurement through gaps. Interpolate
+    # between valid neighbours without easing to a stop at every key.
+    for i, (time, levels) in enumerate(observations):
         start = max(time-.08, observations[i-1][0]) if i else time-.08
         end = min(time+.08, observations[i+1][0]) if i+1 < len(observations) else time+.08
         for j in range(bisect_right(times, start), bisect_left(times, end)):
             bound = start if times[j] < time else end
             u = (times[j]-bound)/(time-bound)
-            for side in (0, 1):
-                weights[j][side] += lift[side]*u*u*(3-2*u)
-    return weights
+            neighbor = i-1 if times[j] < time else i+1
+            adjacent = 0 <= neighbor < len(observations) and abs(observations[neighbor][0]-time) < .08
+            for side, level in enumerate(levels):
+                if level is not None:
+                    connected = adjacent and observations[neighbor][1][side] is not None
+                    weight = u if connected else u*u*(3-2*u)
+                    samples[j][side][0] += weight*level
+                    samples[j][side][1] += weight
+    for row in samples:
+        for sample in row:
+            if sample[1]:
+                sample[0] /= sample[1]
+    return samples
 
 
-def _front_fit(worker, outfit, action, bindings, motion, clearance, wrist_lifts):
+def _front_fit(worker, outfit, action, bindings, motion, clearance, wrist_levels):
     script = (SKILL_ROOT / 'assets/audit/front_contact.js').read_text(encoding='utf-8')
     with _review_page(worker) as page:
         def prepare():
@@ -981,13 +1018,13 @@ def _front_fit(worker, outfit, action, bindings, motion, clearance, wrist_lifts)
         for i in range(0, len(times), AUTHORING_BATCH):
             measured.extend(page.evaluate('q=>frontBatch(q)', dict(times=times[i:i+AUTHORING_BATCH])))
         distances = _contact_envelope(times, measured)
-        lifts = _lift_envelope(times, wrist_lifts)
+        levels = _wrist_envelope(times, wrist_levels)
         page.evaluate('() => reviewPlayer.dispose()')
         prepare()
         crossings = []
         for i in range(0, len(times), AUTHORING_BATCH):
             crossings.extend(page.evaluate('q=>frontBatch(q)', dict(times=times[i:i+AUTHORING_BATCH],
-                             distances=distances[i:i+AUTHORING_BATCH], lifts=lifts[i:i+AUTHORING_BATCH],
+                             distances=distances[i:i+AUTHORING_BATCH], levels=levels[i:i+AUTHORING_BATCH],
                              checkCrossing=True)))
         allowance = _contact_envelope(times, crossings)
         distances = [[d + extra for d, extra in zip(row, margin, strict=True)]
@@ -997,7 +1034,7 @@ def _front_fit(worker, outfit, action, bindings, motion, clearance, wrist_lifts)
         frames = []
         for i in range(0, len(times), AUTHORING_BATCH):
             frames.extend(page.evaluate('q=>frontBatch(q)', dict(times=times[i:i+AUTHORING_BATCH],
-                             distances=distances[i:i+AUTHORING_BATCH], lifts=lifts[i:i+AUTHORING_BATCH])))
+                             distances=distances[i:i+AUTHORING_BATCH], levels=levels[i:i+AUTHORING_BATCH])))
         clock = page.evaluate('() => reviewPlayer.snapshot()')
         chosen, restored = _paired_reach(times, frames)
         values = [frame['values'] for frame in chosen]
@@ -1017,7 +1054,7 @@ def _front_fit(worker, outfit, action, bindings, motion, clearance, wrist_lifts)
 
 
 def fit_motion(library, revision, outfit, action, output, *, worker_dist=None, first_pass=None,
-               front_contact=False, wrist_lifts=(), head_contacts=()):
+               front_contact=False, wrist_levels=(), head_contacts=()):
     """Use the isolated contact authoring player and return an unactivated VRMA fit."""
     library = Path(library).resolve()
     output = Path(output).resolve()
@@ -1058,7 +1095,7 @@ def fit_motion(library, revision, outfit, action, output, *, worker_dist=None, f
             if clearance and any(head_contacts):
                 clearance = dict(clearance, headContacts=list(head_contacts))
             times, values, stats, clock, regular_count, authored_count = _front_fit(
-                worker, outfit, action, bindings, motion, clearance, wrist_lifts)
+                worker, outfit, action, bindings, motion, clearance, wrist_levels)
         else:
             if not (dist/'host.js').is_file():
                 raise ValueError('Build the offline authoring worker in assets/vrm-fit before fitting motion')

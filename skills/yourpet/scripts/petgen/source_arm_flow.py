@@ -14,17 +14,26 @@ _MIN_SCORE = .45
 _STENCIL = np.array([[x, y] for x in (-7, -4, 0, 4, 7) for y in (-7, -4, 0, 4, 7)], dtype=np.float32)
 
 
-def _local_flow(before, after, landmarks, minimum_inliers=(9, 12, 12)):
-    points = (landmarks[:, None, :] + _STENCIL).reshape(-1, 1, 2)
-    options = dict(winSize=(15, 15), maxLevel=2,
-                   criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 10, .03))
+def _local_flow(before, after, landmarks, minimum_inliers=(9, 12, 12), *, eye_span=None):
+    if eye_span is None:
+        stencil, tolerance = _STENCIL, 1.
+        options = dict(winSize=(15, 15), maxLevel=2,
+                       criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 10, .03))
+    else:
+        # On the selected performer the size of the visible face gives a
+        # scale even if the detector put the wrists on a different body.
+        stencil, tolerance = _STENCIL*(eye_span/23.), .08*eye_span
+        win = int(1.25*eye_span) | 1
+        options = dict(winSize=(win, win), maxLevel=3)
+    points = (landmarks[:, None, :] + stencil).reshape(-1, 1, 2)
     forward, found, _ = cv2.calcOpticalFlowPyrLK(before, after, points, None, **options)
     reverse, recovered, _ = cv2.calcOpticalFlowPyrLK(after, before, forward, None, **options)
-    residual = np.abs(reverse - points).reshape(len(landmarks), len(_STENCIL), 2).max(axis=2)
+    residual = np.linalg.norm(reverse - points, ord=np.inf if eye_span is None else 2, axis=2)
+    residual = residual.reshape(len(landmarks), len(stencil))
     bounds = np.array(after.shape[::-1]) - 1
     inside = ((points >= 0) & (points <= bounds) & (forward >= 0) & (forward <= bounds)).all(axis=2)
     usable = ((found.reshape(residual.shape) == 1) & (recovered.reshape(residual.shape) == 1)
-              & inside.reshape(residual.shape) & (residual < 1.))
+              & inside.reshape(residual.shape) & (residual < tolerance))
     offsets = (forward - points).reshape(len(landmarks), len(_STENCIL), 2)
     counts = usable.sum(axis=1)
     locations = np.full_like(landmarks, np.nan)
@@ -84,6 +93,103 @@ def _arm_evidence(poses, names, scale, images):
     return dict(joints=[dict(name=names[i], xy=(proposed[i] / scale).tolist()) for i in indices],
                 neighborWristPixels=(np.array([forward[2], backward[2]]) / scale).tolist(),
                 minimumInlierCounts=np.minimum(left_counts, right_counts).tolist()), None
+
+
+class SelectedArmFlow:
+    """Follow a recovered hand backwards through a multi-person overlap."""
+
+    def __init__(self, *, reviewed_selection=False):
+        self.reviewed_selection = reviewed_selection
+        self.window = deque(maxlen=40)
+        self.events = []
+
+    def observe(self, row, joints, threshold):
+        image = row['details'].pop('overlapFrame', None)
+        actor = row['observations'][0]
+        track = actor.get('actorTrackId')
+        if image is None or track is None:
+            self.window.clear()
+            return
+        gray, scale = image
+        if self.window:
+            last, _, previous = self.window[-1]
+            if (not _consecutive(last, row) or previous.shape != gray.shape
+                    or (not self.reviewed_selection and last['observations'][0]['actorTrackId'] != track)):
+                self.window.clear()
+        self.window.append((row, joints, gray))
+        eyes = ('left_eye', 'right_eye')
+        # Ambiguous frames enter only through a reviewed per-frame selection.
+        # Trace into them from a clear detection, never the other way round.
+        if (actor.get('identityAmbiguous') or len(self.window) < 4 or
+                not all(k in joints and joints[k]['score'] >= threshold for k in eyes)):
+            return
+        markers = _points(joints, eyes)*scale
+        span = np.linalg.norm(markers[0]-markers[1])
+        if span < 12:
+            return
+        for side, (_, elbow, wrist) in zip(_SIDES, _ARM_NAMES):
+            keys = (wrist, elbow, side+'_hand_0')
+            if not all(k in joints and joints[k]['score'] >= max(.55, threshold) for k in keys):
+                continue
+            tip, bend, palm = _points(joints, keys)*scale
+            if np.linalg.norm(tip-markers.mean(axis=0)) > 2.6*span or np.linalg.norm(tip-palm) > .7*span:
+                continue
+            # Wait for the detector to settle after the overlap. A single
+            # good wrist often precedes a usable elbow by several frames.
+            previous = (self.window[-2][1], self.window[-3][1])
+            if any(k not in p or p[k]['score'] < max(.55, threshold) for p in previous for k in keys):
+                continue
+            # An abrupt jump from a poorly supported, low wrist to the
+            # temple can be a change of owner. Verify the actual pixels.
+            if not any(row['ptsMs']-prev['ptsMs'] <= 300 and wrist in p and p[wrist]['score'] < threshold
+                       and p[wrist]['y']*scale-tip[1] > 3*span for prev,p,_ in reversed(self.window)):
+                continue
+            points = np.vstack([tip, bend, markers])
+            newer = gray
+            changes = []
+            track_elbow = True
+            for past, p, older in reversed(list(self.window)[:-1]):
+                if row['ptsMs']-past['ptsMs'] > 800 or not all(k in p for k in (*eyes, wrist, elbow)):
+                    break
+                if min(p[k]['score'] for k in eyes) < threshold or 'trackedFrom' in p[wrist]:
+                    break
+                prediction, counts = _local_flow(newer, older, points, (10, 8, 10, 10), eye_span=span)
+                if (not np.isfinite(prediction[[0, 2, 3]]).all()
+                        or np.linalg.norm(prediction[2:]-_points(p, eyes)*scale, axis=1).max() > .55*span):
+                    break
+                # At the start of a reach the cuff often occludes the
+                # elbow. Never infer a new elbow from the wrist alone.
+                track_elbow = track_elbow and counts[1] >= 8
+                if not track_elbow:
+                    prediction[1] = _points(p, (elbow,))[0]*scale
+                points, newer = prediction, older
+                observed = _points(p, (wrist, elbow))*scale
+                if observed[0,1]-points[0,1] < 2*span and p[wrist]['score'] >= threshold:
+                    if changes:
+                        break
+                    continue
+                if ((track_elbow and np.linalg.norm(points[0]-points[1]) > 4.5*span) or
+                        np.linalg.norm(points[0]-points[2:].mean(axis=0)) > 4.5*span):
+                    break
+                changes.append((past, p, points[:2 if track_elbow else 1]/scale))
+            if len(changes) < 2 or not any(p[wrist]['y']-xy[0,1] > 2*span/scale for _,p,xy in changes):
+                continue
+            for past, p, xy in changes:
+                for name, (x,y) in zip((wrist, elbow), xy):
+                    joint = p[name]
+                    joint['detector'] = dict(joint)
+                    joint.update(x=float(x), y=float(y), score=threshold, trackedFrom=row['sourceFrameId'])
+                    joint.pop('worldXYZ', None)
+                    joint.pop('worldScore', None)
+                # The original finger crop and depth belong to the rejected arm.
+                for name, joint in p.items():
+                    if name.startswith(side+'_hand_'):
+                        joint['score'] = 0.
+                past['details'].pop(side, None)
+                past['details'].get('body', {}).pop(side+'Arm', None)
+                past.setdefault('trackedArms', []).append(side)
+            self.events.append(dict(side=side, anchor=row['sourceFrameId'], frames=len(changes),
+                                    startMs=changes[-1][0]['ptsMs'], endMs=changes[0][0]['ptsMs']))
 
 
 class SourceArmFlow:

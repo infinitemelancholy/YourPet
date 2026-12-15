@@ -16,8 +16,12 @@ EXPRESSIONS = PRESETS + DETAILS
 def _expression(face):
     # Treat lids independently. Small changes near the open-eye baseline are tracker noise.
     ratios = np.array([face['apertureLeft'], face['apertureRight']])
-    lids = np.maximum(np.clip((.27-ratios)/.16, 0., 1.),
-                      np.clip((np.array([face['eyeBlinkLeft'], face['eyeBlinkRight']])-.32)/.36, 0., 1.))
+    # A half-open lid can score as a full blink on a tilted face.
+    # Preserve measured aperture when the expression estimate disagrees.
+    lids = np.clip((.27-ratios)/.19, 0., 1.)
+    blink = np.array([face['eyeBlinkLeft'], face['eyeBlinkRight']])
+    lids += np.clip((blink-.32)/.36-lids, 0., .075)
+    lids = np.minimum(lids, 1.)
     lids *= np.clip((face.get('eyeDetail',1.)-.09)/.07,0.,1.)
     smile = (face['mouthSmileLeft']+face['mouthSmileRight'])*.5
     x = .5*(face['eyeLookOutLeft']+face['eyeLookInRight']-face['eyeLookInLeft']-face['eyeLookOutRight'])
@@ -115,7 +119,7 @@ def _articulate_fingers(side, sign, angles, times, poses, rig, axis):
             previous = rotation.transpose(0, 2, 1)
 
 
-def _reach_hands(side, points, times, poses, world, rig, axis, pos, wrist_targets):
+def _reach_hands(side, points, times, poses, world, rig, axis, pos, wrist_targets, heights):
     """Keep gestures relative to the face and shoulders, retaining both link lengths."""
     names, parents = rig['joint_names'], rig['joint_parents']
     upper, lower, hand, middle, head = [names.index(k) for k in
@@ -180,30 +184,10 @@ def _reach_hands(side, points, times, poses, world, rig, axis, pos, wrist_target
         turns = turns+_sample(paired, times, .025, np.zeros(2))
     adjusted = [axis('z', turns[:, j]) @ world[:, k] for j, k in enumerate((upper, lower))]
     parent = world[:, parents[upper]]
-    heights = []
-    for p in points:
-        keys = ('left_eye', 'right_eye', side+'_shoulder', side+'_wrist')
-        if not all(key in p for key in keys):
-            heights.append(None)
-            continue
-        left, right, shoulder, wrist = (p[key] for key in keys)
-        eye = .5*(left[1]+right[1])
-        height = shoulder[1]-eye
-        heights.append((eye-wrist[1])/height if height > 0. else None)
     if any(t is not None and t > -.4 for t in heights):
         level = _sample(heights, times, .027, -.4)
         weight = np.clip((level+.4)/.27, 0., 1.)
-        shoulder = pos[:, upper]
-        if names[parents[upper]] == side+'Shoulder':
-            # The clavicle carries the pivot upwards and towards the face.
-            # Counter-rotate the upper arm to retain its world orientation.
-            sign = 1 if side == 'left' else -1
-            amount = _sample([None if t is None else np.clip(t+.28, 0., .62)
-                              for t in heights], times, .052, 0.)
-            swing = axis('z', -sign*amount) @ axis('y', -sign*.65*amount)
-            poses[:, parents[upper]] = poses[:, parents[upper]] @ swing
-            parent = parent @ swing
-            shoulder = pos[:, parents[upper]]+parent @ rig['joint_offsets'][upper]
+        shoulder = pos[:, parents[upper]] + parent @ rig['joint_offsets'][upper]
         # Keep the measured vertical reach when the palm is hidden. Share
         # the change between both rigid links by their vertical leverage.
         target = eyes[:, 1]-np.clip(level, -.4, 1.)*eye_width-shoulder[:, 1]
@@ -236,6 +220,15 @@ def apply_gestures(rows, poses, rig, threshold, counts):
     counts['face'] += sum(x is not None for x in faces)
     counts['softEyes'] += sum(d.get('face',{}).get('eyeDetail',1.)<.16 for d in details)
     expressions = _sample(faces, times, .019, np.zeros(len(EXPRESSIONS)))
+    # Smoothing can reopen both eyes on the only closed frame of a blink.
+    # A high expression score alone also occurs during a downward gaze.
+    # Require both measured apertures to reach the closed end of the curve.
+    for i, detail in enumerate(details):
+        face = detail.get('face')
+        if (face and face.get('eyeDetail', 1.) >= .16
+                and max(face['apertureLeft'], face['apertureRight']) <= .11
+                and min(face['eyeBlinkLeft'], face['eyeBlinkRight']) >= .32):
+            expressions[i, :2] = 1.
     world = poses.copy()
     for i, parent in enumerate(parents):
         if parent >= 0:
@@ -334,6 +327,36 @@ def apply_gestures(rows, poses, rig, threshold, counts):
             poses[:, hand] = axis('z', _sample(bends, times, .038, 0.)) @ poses[:, hand] @ axis('x', twist)
         if side+'IndexProximal' in names and any(a is not None for a in fingers):
             _articulate_fingers(side, sign, fingers, times, poses, rig, axis)
-        if 'face_plane' in rig and side+'MiddleProximal' in names:
-            _reach_hands(side, points, times, poses, world, rig, axis, pos, wrist_targets)
+        # A short, fingerless arm needs the clavicle just as much as a
+        # detailed hand. Counter-rotate the upper arm to keep its world aim.
+        heights = []
+        keys = ('left_eye', 'right_eye', side+'_shoulder', side+'_wrist')
+        for p in points:
+            level = None
+            if all(k in p for k in keys):
+                left, right, shoulder, wrist = (p[k][1] for k in keys)
+                eye = .5*(left+right)
+                if shoulder > eye:
+                    level = (eye-wrist)/(shoulder-eye)
+            heights.append(level)
+        detailed = 'face_plane' in rig and side+'MiddleProximal' in names
+        upper = parents[parents[hand]]
+        pivot = parents[upper]
+        if names[upper] == side+'UpperArm' and names[pivot] == side+'Shoulder' and any(
+                t is not None and t > -.28 for t in heights):
+            offsets = rig['joint_offsets']
+            length = np.linalg.norm(offsets[parents[hand]]) + np.linalg.norm(offsets[hand])
+            # A broad body can have a clavicle as long as the upper arm.
+            # Bound the socket travel by a fraction of the arm's reach.
+            amount = _sample([None if t is None else np.clip(t+.28, 0., .62)
+                              for t in heights], times, .052, 0.)
+            radius = np.linalg.norm(offsets[upper])
+            if radius > .27*length:
+                amount *= .27*length/radius
+            swing = axis('z', -sign*amount) @ axis('y', -sign*.65*amount)
+            poses[:, pivot] = poses[:, pivot] @ swing
+            world[:, pivot] = world[:, pivot] @ swing
+            poses[:, upper] = world[:, pivot].transpose(0, 2, 1) @ world[:, upper]
+        if detailed:
+            _reach_hands(side, points, times, poses, world, rig, axis, pos, wrist_targets, heights)
     return expressions

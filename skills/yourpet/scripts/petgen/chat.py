@@ -256,16 +256,17 @@ def run(image, video, *, back=None, side=None, outer=None, region=None, rear_att
                             if entry['id'] == saved.get('sheet') and entry.get('references') == sources
                             and body == saved.get('body', 'humanoid')), None)
         if not texture:
+            refs = project.SKILL_ROOT/'references'
             if identity:
-                instruction = project.SKILL_ROOT/'references'/'chat-outfit.md'
-                context['profilePrompt'] = (instruction.parent/'chat-outfit-profiles.md').read_text('utf8')
+                template = 'chat-outfit.md'
+                context['characterSheet'] = str(root/identity['sheet'])
+                context['profilePrompt'] = (refs/'chat-outfit-profiles.md').read_text('utf8')
                 context['headFit'] = _head_fit(None, identity['proportions'][0], 'wardrobe')
                 context['skeleton'] = dict(height=1000, chin=identity['proportions'][0], joints=identity['joints'])
-                return dict(status='needs_artwork', prompt=instruction.read_text('utf8'),
-                            characterSheet=str(root/identity['sheet']), **context)
-            template = 'chat-compact.md' if body == 'compact' else 'chat-sheet.md'
-            instruction = project.SKILL_ROOT/'references'/template
-            if body == 'humanoid':
+            elif body == 'compact':
+                template = 'chat-compact.md'
+            else:
+                template = 'chat-sheet.md'
                 if rig:
                     context['headFit'] = _head_fit(None, rig['chin'], 'sharedRig')
                     context['skeleton'] = dict(height=1000, chin=rig['chin'], joints=rig['joints'])
@@ -278,8 +279,14 @@ def run(image, video, *, back=None, side=None, outer=None, region=None, rear_att
                         chin = proportions[0]
                     context['headFit'] = _head_fit(standing, chin, proportion_source)
                     context['skeleton'] = dict(height=1000, chin=chin, joints=humanoid_skeleton(chin, standing))
-                context['profilePrompt'] = (instruction.parent/'chat-profiles.md').read_text('utf8')
-            prompt = instruction.read_text('utf8')
+                context['profilePrompt'] = (refs/'chat-profiles.md').read_text('utf8')
+            prompt = (refs/template).read_text('utf8')
+            if 'rearAttachment' in context:
+                prompt += ('\nThe projecting rear accessory has its own mesh. Leave it out of every cutout, '
+                           'including the hair and both garment views. Paint the uninterrupted fabric and hair '
+                           'beneath it. Keep embroidered and printed motifs on the garment.')
+            elif template == 'chat-sheet.md':
+                prompt += '\nIf the reference has a tail, include it behind the dress in the third top cell.'
             if 'outer' in context['views']:
                 prompt += ('\nThe supplied outer layer covers the hair. In the second top cell paint only '
                            'its continuous inner lining from crown to hem, following the outline of the '
@@ -433,7 +440,7 @@ def render(root, observations, context, actor, mapping, identity=None, rig=None)
             if has_arms:
                 candidate = fitted if not attempt else work/'clearance.vrma'
                 result = fit_motion(preview, source['revision'], 'default', 'dance', candidate,
-                                    front_contact=True, wrist_lifts=wrists.lifts, head_contacts=contacts)
+                                    front_contact=True, wrist_levels=wrists.levels, head_contacts=contacts)
                 bindings = [('default', 'dance', candidate)]
                 draft = vrm_library.build(preview, models, actions, fits=bindings, faces=faces, expressions=paint)
             else:
@@ -468,6 +475,8 @@ def render(root, observations, context, actor, mapping, identity=None, rig=None)
     if coverage['firstReviewSeconds'] is not None:
         checks.update(needsReview=True, sourceReview=dict(firstReviewSeconds=coverage['firstReviewSeconds'],
                       heldFrames=motion['heldFrames'], longGaps=coverage['longGaps']))
+        if 'trackedArms' in coverage:
+            checks['sourceReview']['trackedArms'] = coverage['trackedArms']
     receipt = dict(status='rendered', library=str(library), revision=revision, output=video, checks=checks,
                    recipe=str(destination/'parts.json'), fitSha256=fit['fitSha256'],
                    motion={k:v for k,v in motion.items() if k != 'output'}, **context)

@@ -72,7 +72,11 @@ On outfits with a torso contour, the final pass checks posed sleeve and finger s
 
 With a registered face, `from-chat` locates each eye on the front texture and follows the skinned triangle using [barycentric coordinates](https://github.com/mrdoob/three.js/blob/dev/src/math/Triangle.js). It compares the projected wrist joint to the midpoint between the eyes at the nearest exported pose. The time lookup includes the final sample at the end of the source clip.
 
-`checks.wristReview` counts original dancer observations in character-left, character-right order. `usable` requires in-frame eyes, wrist and same-side shoulder at or above the tracking threshold, with the shoulder below the eyes. Held frames and inferred wrist positions contribute no evidence. `aboveEyes` counts usable source samples with a raised wrist. `missed` counts those the render lost and `extra` counts the inverse. Either discrepancy flags the first affected output pose in `firstReviewSeconds`. This comparison can flag a motion for review while the artwork remains reusable. Inspect height and timing on both sides of the crossing. A wrist above the eyes may still fall short of an overhead reach.
+`checks.wristReview` counts the selected performer's observations in character-left, character-right order. `usable` requires in-frame eyes, wrist and same-side shoulder at or above the tracking threshold, with the shoulder below the eyes. Held frames are excluded. After a multi-person overlap, the tracker can follow the visible arm backwards from a clear detection. Check `motion.directionCoverage.trackedArms` against the video. When the wrist observations change, compare the counts with `wristReview.beforeTracking`. A recovered wrist does not establish the other dancer's finger pose or depth.
+
+`aboveEyes` counts raised wrists. `missed` counts those the render lost and `extra` counts the inverse. Both fitting and review use the nearest exported pose, including the final pose. Check the approach and release around `firstReviewSeconds`. A wrist above the eyes may still fall short of an overhead reach. Review the elbow, palm orientation and fingertip height separately.
+
+For a brief blink, compare both eyelid openings and the expression scores on the same exposure. A clear bilateral closure can last a single frame. Review downward glances, winks and blurred eyes separately.
 
 ### Surface checks
 
