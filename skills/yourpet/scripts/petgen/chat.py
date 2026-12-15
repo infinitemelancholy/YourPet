@@ -112,7 +112,7 @@ def _previous_artwork(projects, image_id, body, angles=None):
     return design
 
 
-def run(image, video, *, back=None, side=None, outer=None, region=None, workspace=None, sheet=None,
+def run(image, video, *, back=None, side=None, outer=None, region=None, rear_attachment=None, workspace=None, sheet=None,
         profiles=None, body=None, face=None, expressions=None,
         proportions=None, actor=None, selection=None, outfit_of=None, rig_of=None):
     from .motion_reference import analyze_project_motion
@@ -121,6 +121,10 @@ def run(image, video, *, back=None, side=None, outer=None, region=None, workspac
     image_id = project.sha256(image)
     video_id = project.sha256(video)
     supplied = {k: v for k, v in [('back', back), ('side', side), ('outer', outer), ('region', region)] if v}
+    if rear_attachment:
+        if not back or not side or body == 'compact':
+            raise ValueError('--rear-attachment requires --back and --side on a humanoid outfit')
+        supplied['attachment'] = rear_attachment
     angles = {k: project.sha256(v) for k, v in supplied.items()}
     if angles.get('back') == image_id:
         raise ValueError('Use a separate rear view of the same character and outfit for --back')
@@ -181,7 +185,8 @@ def run(image, video, *, back=None, side=None, outer=None, region=None, workspac
         context = dict(workspace=str(root), image=str(root/art['path']), video=str(root/clip['path']))
         if supplied and not views:
             for angle, path in supplied.items():
-                view = project.import_reference(root, path, role='descriptor' if angle == 'region' else 'character')
+                descriptor = angle in ('region', 'attachment')
+                view = project.import_reference(root, path, role='descriptor' if descriptor else 'character')
                 views[angle] = view['id']
                 refs[view['id']] = view
         sources = list(dict.fromkeys([art['id'], *views.values()]))
@@ -189,6 +194,8 @@ def run(image, video, *, back=None, side=None, outer=None, region=None, workspac
         if 'region' in views:
             context['outerRegion'] = json.loads(Path(context['views'].pop('region')).read_bytes())
             context['views']['outer'] = context['views']['back']
+        if 'attachment' in views:
+            context['rearAttachment'] = json.loads(Path(context['views'].pop('attachment')).read_bytes())
         if base and not identity:
             identity = wardrobe.freeze(root, base)
         if not saved and (views or identity or rig):
@@ -345,11 +352,11 @@ def render(root, observations, context, actor, mapping, identity=None, rig=None)
         raw, fitted = work/'dance.vrma', work/'fitted.vrma'
         compact = context['body'] == 'compact'
         layout = sheet_model.cutouts(context['sheet'], 2 if compact or identity else 4)
-        standing = None
+        standing = colours = None
         fit_source = context['proportionsSource']
         if fit_source is None:
             from .sheet_proportions import estimate
-            values, source, standing = estimate(context['image'], context['sheet'], layout, compact,
+            values, source, standing, colours = estimate(context['image'], context['sheet'], layout, compact,
                                                 character=identity and identity['proportions'], lined='outer' in context['views'])
             if rig:
                 prior, hem, tip = values
@@ -371,10 +378,13 @@ def render(root, observations, context, actor, mapping, identity=None, rig=None)
             sections = None
             if not identity and 'side' in context['views']:
                 from .sheet_proportions import view_sections
-                sections = view_sections(context['views'], proportions[0] if proportions else .34)
+                sections = view_sections(context['views'], proportions[0] if proportions else .34, colours=colours)
+                if sections and 'hairTip' in sections:
+                    proportions[2] = max(proportions[2], sections['hairTip'])
                 context['viewFit'] = 'measured' if sections else 'artwork'
             parts = sheet_model.register(context['sheet'], recipe, layout=layout, profiles=context['profiles'], standing=standing,
                                          outer=context['views'].get('outer'), region=context.get('outerRegion'),
+                                         attachment=context.get('rearAttachment'), views=context['views'],
                                          identity=identity, workspace=root, sections=sections, rig=rig,
                                          **dict(zip(('chin','hem','hair'), proportions)))
         if rig and rig.get('portrait'):

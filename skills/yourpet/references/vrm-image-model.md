@@ -24,6 +24,23 @@ Each part has an identifier `id`, an ordered chain of `bones`, `centerDepth` and
 - A `hand` surface creates a connected wrist and palm with four fingers and a thumb. Give `handForm` a VRM wrist joint, an XYZ fingertip (`tip`), positive `palmWidth` in pixels, `thumbSide` (1 or −1 relative to the local transverse axis), and an RGB `skin` color. Bind to the forearm and hand in that order. To fit an existing sleeve to those landmarks, supply `cuff` with `wrist`, `elbow` and `palmWidth`. Finger geometry follows the hand bone in this form.
 - `vrm-build` accepts the resulting VRM alongside imported VRMs and standard VRMA clips. Further replacement of artwork on an established material can use `vrm-retexture` directly. Both routes use the regular player.
 
+## Rear accessories
+
+For one rigid accessory rising behind a humanoid's hips, trace the same part on the full rear and profile references. Pass `--rear-attachment <outline.json>` to `from-chat` alongside `--back` and `--side`. The two views can share one canvas. Keep this file private with the reference images. Each polygon has at least three pixel pairs in the original upright image, measured from its upper left. Use the visible outline only. The JSON below illustrates the coordinates for a 1000-pixel standing height.
+
+```json
+{
+  "backAxis": 500, "backTop": 30, "backHeight": 1000,
+  "sideHeight": 1000, "facing": "left",
+  "back": [[450, 590], [550, 590], [520, 735], [480, 735]],
+  "side": [[570, 710], [675, 655], [685, 550], [721, 550], [700, 696], [578, 740]]
+}
+```
+
+Measure `backAxis` at the spine and `backTop` at the highest point. Both heights run from that view's highest point to the soles. Set `facing` to `left` or `right` according to the nose in the profile. Match the top and bottom of the same accessory in each polygon. Place its nearest profile edge at the garment. Exclude the accessory from the profile cutout of the skirt. Check that the original front drawing has no duplicate extension after reconstruction.
+
+The builder intersects the two silhouettes, binds the volume to the hips and fits overlapping locks between the cloth and the raised end. It estimates hidden thickness. Check the root from each profile and rotate past both rear quarters. When the generated hair and accessory are separate surfaces, the idle and dance checks count triangle crossings in `hairAttachmentIntersectionFrames` and report `firstHairAttachmentSeconds`. A missing counter means the pair was unavailable. Coplanar contact and a surface fully enclosed by another require visual inspection.
+
 Building needs the project's core Python image and numeric dependencies. Model files, generated paint, editable Blender projects and character libraries belong outside the source repository.
 
 ## Checking ownership and binding

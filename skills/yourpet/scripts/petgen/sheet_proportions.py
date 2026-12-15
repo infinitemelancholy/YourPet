@@ -160,9 +160,10 @@ def standing_reference(reference, garment=None):
     return figure, _standing(figure[0]) if figure is not None else None
 
 
-def view_sections(views, chin):
+def view_sections(views, chin, *, colours=None):
     """Measure silhouette spans in standing-height units, independent of canvas padding."""
     profiles = {}
+    tips = []
     rows = np.linspace(0, 1, 101)
     paired = 'side' in views and views['side'] == views.get('back')
     if paired:
@@ -181,10 +182,19 @@ def view_sections(views, chin):
         if _band(span, .89, .96) > .38:
             return None
         profiles[angle] = np.interp(rows, np.arange(h)/(h-1), gaussian_filter1d(span, .012*h))
+        if colours is not None and 'back' in views:
+            tip = _visible_tip(*figure, chin, colours)
+            if tip is not None:
+                tips.append(tip)
     upper = (rows >= chin*.32) & (rows <= chin*.62)
     ratio = np.median(profiles['side'][upper] / profiles['back'][upper])
-    return dict(headRatio=round(float(np.clip(ratio, .68, 1.08)), 4),
-                width=profiles['back'].round(5).tolist(), depth=profiles['side'].round(5).tolist())
+    result = dict(headRatio=round(float(np.clip(ratio, .68, 1.08)), 4),
+                  width=profiles['back'].round(5).tolist(), depth=profiles['side'].round(5).tolist())
+    # A front view can hide the long locks completely. Require both other
+    # views to support an extension so a matching skirt cannot set its length.
+    if len(tips) == 2:
+        result['hairTip'] = round(min(tips), 3)
+    return result
 
 
 def _humanoid(image, solid, outfit, standing):
@@ -266,12 +276,12 @@ def estimate(reference, sheet, layout, compact, character=None, *, lined=False):
     """Measure a standing reference. A portrait still supplies hair via the cutouts."""
     mask, boxes = layout
     pieces = [mask[y:end, x:right] for x, y, right, end in boxes]
-    standing = None
+    standing = colours = None
     if compact:
         figure = _figure(reference, None)
         values = _compact(figure[1], pieces) if figure is not None else None
         if values is None:
-            return [.36, .82, .28], 'template', None
+            return [.36, .82, .28], 'template', None, None
         source = 'reference'
     else:
         with Image.open(sheet) as atlas:
@@ -285,7 +295,7 @@ def estimate(reference, sheet, layout, compact, character=None, *, lined=False):
             if body:
                 fitted, end, _ = body
                 hem = chin + (end-fitted)*(1-chin)/(1-fitted)
-            return [chin, round(hem, 3), hair], 'reference' if body else 'sheet', None
+            return [chin, round(hem, 3), hair], 'reference' if body else 'sheet', None, None
         chin, hem, original = body or (standing['chin'] if standing else .34, .76, None)
         tip = None
         if body:
@@ -312,4 +322,4 @@ def estimate(reference, sheet, layout, compact, character=None, *, lined=False):
                 tip = max(body[1], tip or chin)
         values = (chin, hem, _hair(chin, pieces, tip))
         source = 'reference' if body else 'sheet'
-    return [round(float(x), 3) for x in values], source, standing
+    return [round(float(x), 3) for x in values], source, standing, None if lined else colours

@@ -71,6 +71,37 @@ class ChatArtworkTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'rear reference'):
                 sheet_model.outer_texture(file, [[-1, 0], [2, 0], [1, 6]])
 
+    def test_rear_attachment_uses_visible_bounds_and_oriented_profile(self):
+        from petgen.sheet_attachment import rear_volume
+
+        with TemporaryDirectory() as tmp:
+            file = Path(tmp)/'pair.png'
+            art = np.zeros((200, 240, 4), np.uint8)
+            art[94:134, 40:60] = [32, 80, 116, 255]
+            art[90:130, 150:206] = [212, 95, 20, 255]
+            art[90:110, 150:172] = 0
+            Image.fromarray(art).save(file)
+            spec = dict(backAxis=50, backTop=0, backHeight=200, sideHeight=200, facing='left',
+                        back=[[32, 88], [66, 88], [66, 140], [32, 140]],
+                        side=[[149, 89], [208, 89], [208, 130], [149, 130]])
+            garment = np.array([[100., y, -22.] for y in range(90, 140)])
+            region = rear_volume(file, file, spec, 200., garment)
+            x, y, z = region['positions'].T
+            self.assertAlmostEqual((x.max()+x.min())/2, 100., delta=.5)
+            self.assertAlmostEqual(y.min(), 94., delta=.5)
+            self.assertGreater(z[y>120].max(), z[y<105].max()+15.)
+            faces = region['triangles']
+            edges = np.vstack([faces[:, [i, (i+1)%3]] for i in range(3)])
+            _, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
+            self.assertTrue((counts==2).all())
+            a, b, c = region['positions'][faces].transpose(1, 0, 2)
+            self.assertGreater(np.sum(a*np.cross(b, c)), 0.)
+            art[:, 150:206] = art[:, 150:206][:, ::-1].copy()
+            Image.fromarray(art).save(file)
+            right = rear_volume(file, file, dict(spec, facing='right'), 200., garment)
+            np.testing.assert_allclose(right['positions'], region['positions'])
+            self.assertEqual(set(region['face_material']), {0, 1})
+
     def test_refined_face_stays_closed_and_has_independent_muscle_fields(self):
         from petgen.image_volume import build_layer_volume
         from petgen.sheet_expression import expression_offsets
@@ -151,6 +182,23 @@ class ChatArtworkTest(unittest.TestCase):
             self.assertAlmostEqual(paired['headRatio'], .8)
             self.assertAlmostEqual(paired['depth'][45], .32)
             self.assertAlmostEqual(paired['width'][45], .4)
+
+    def test_adding_length_needs_hair_paint_in_both_views(self):
+        with TemporaryDirectory() as tmp:
+            hair, coat = (61, 148, 212), (129, 40, 16)
+            colours = [None, np.array([hair]), np.array([coat])]
+            views = {}
+            for key, end in [('front', 110), ('back', 166), ('side', 134)]:
+                mask = np.zeros((200, 120, 4), np.uint8)
+                mask[:, 30:90] = [*coat, 255]
+                mask[:end, 30:55] = [*hair, 255]
+                views[key] = Path(tmp)/(key+'.png')
+                Image.fromarray(mask).save(views[key])
+            fit = view_sections(views, .33, colours=colours)
+            self.assertAlmostEqual(fit['hairTip'], .67, delta=.013)  # width filter radius
+            mask[:134, 30:55] = [*coat, 255]
+            Image.fromarray(mask).save(views['side'])
+            self.assertNotIn('hairTip', view_sections(views, .33, colours=colours))
 
     def test_new_sleeves_fit_the_character_without_moving_the_face_or_hands(self):
         with TemporaryDirectory() as tmp:

@@ -9,7 +9,7 @@ from .project import write_json
 from .sheet_rig import humanoid_skeleton, seat_collar
 
 
-def outer_texture(reference, region=None):
+def outer_texture(reference, region=None, *, with_origin=False):
     """Preserve the uploaded pixels on the outside of a lined garment."""
     from PIL import ImageOps
     from scipy.ndimage import binary_fill_holes
@@ -39,7 +39,8 @@ def outer_texture(reference, region=None):
     y, x = np.where(cloth[:, :, 3] >= 128)
     if not len(y):
         raise ValueError('The outer layer has no visible cloth')
-    return cloth[y.min():y.max()+1, x.min():x.max()+1]
+    tile = cloth[y.min():y.max()+1, x.min():x.max()+1]
+    return (tile, x.min(), y.min()) if with_origin else tile
 
 
 def outer_chart(cloth):
@@ -85,7 +86,7 @@ def cutouts(sheet, top_count=4, bottom_count=4, *, optional_head=False):
 
 
 def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None, profiles=None, standing=None,
-             identity=None, workspace=None, sections=None, rig=None, outer=None, region=None):
+             identity=None, workspace=None, sections=None, rig=None, outer=None, region=None, attachment=None, views=None):
     """Use normalized top-to-sole landmarks, independent of the sheet's cell sizes."""
     if not (.21 <= chin <= .47 and chin + .16 <= hem <= .99 and .15 <= hair <= 1.):
         raise ValueError('Check the normalized chin, garment hem and hair-tip landmarks')
@@ -222,9 +223,13 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None, profile
                                         thumbSide=-sign, skin=skin.tolist(), articulated=True)))
 
     sx = 2*half/bust
-    solid('outfit', front, ['hips','spine','chest','upperChest'], center-bust_x*sx, top,
-          sx*(front[2]-front[0]), hem*1000-top, 0., half*2.08, back=rear,
-          profile=[[0,0,.91],[.27,0,.83],[.65,0,1.02],[1,0,1.42]], sleeveClearance=True)
+    outfit = solid('outfit', front, ['hips','spine','chest','upperChest'], center-bust_x*sx, top,
+                   sx*(front[2]-front[0]), hem*1000-top, 0., half*2.08, back=rear,
+                   profile=[[0,0,.91],[.27,0,.83],[.65,0,1.02],[1,0,1.42]], sleeveClearance=True)
+    if attachment is not None:
+        outfit['separateExtension'] = True
+        parts.append(dict(id='rearAttachment', surface='rearAttachment', bones=['hips'], outlines=attachment,
+                          backPng=views['back'], sidePng=views['side']))
     skin = np.mean([p['handForm']['skin'] for p in parts if 'handForm' in p], axis=0)
     parts.append(dict(id='neck', surface='neck', bones=['upperChest','neck','head'], skin=skin.tolist()))
     if identity:

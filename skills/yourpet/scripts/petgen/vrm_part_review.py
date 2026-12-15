@@ -60,6 +60,43 @@ OPEN_PLAYER = """async (outfit) => {
   if (!slots.length) throw new Error('This VRM contains no renderable mesh material slots');
   window.reviewMeshes = meshes;
   window.reviewSlots = slots;
+  // Map the same painted eye centres for motion fitting and playback review.
+  // The face can be on a separate head or on a continuous torso.
+  window.reviewEyeLevel = face => {
+    if (!face) return;
+    const eyes = [];
+    for (const {mesh} of meshes) {
+      if (!mesh.isSkinnedMesh || !['head front','body front'].includes(mesh.material.name)) continue;
+      const {uv} = mesh.geometry.attributes;
+      const index = mesh.geometry.index?.array ?? Array.from({length:uv.count}, (_,i)=>i);
+      const {width,height} = mesh.material.map.image;
+      for (const k of [0,2]) {
+        if (eyes[k/2]) continue;
+        const x = face[k]/width, y = face[k+1]/height;
+        for (let i=0; i<index.length; i+=3) {
+          const a=index[i], b=index[i+1], c=index[i+2];
+          const ax=uv.getX(a), ay=uv.getY(a);
+          const bx=uv.getX(b)-ax, by=uv.getY(b)-ay;
+          const cx=uv.getX(c)-ax, cy=uv.getY(c)-ay;
+          const det=bx*cy-by*cx;
+          if (!det) continue;
+          const s=((x-ax)*cy-(y-ay)*cx)/det;
+          const t=((y-ay)*bx-(x-ax)*by)/det;
+          if (s<0 || t<0 || s+t>1) continue;
+          const p=mesh.position.clone(), q=p.clone();
+          eyes[k/2] = camera => {
+            mesh.getVertexPosition(a,p).multiplyScalar(1-s-t)
+              .addScaledVector(mesh.getVertexPosition(b,q),s)
+              .addScaledVector(mesh.getVertexPosition(c,q),t)
+              .applyMatrix4(mesh.matrixWorld);
+            return camera ? p.project(camera).y : p.y;
+          };
+          break;
+        }
+      }
+      if (eyes[0] && eyes[1]) return camera => (eyes[0](camera)+eyes[1](camera))*.5;
+    }
+  };
   window.reviewRestore = () => {
     for (const entry of meshes) {
       entry.mesh.layers.mask = entry.layerMask;

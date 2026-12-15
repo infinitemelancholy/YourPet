@@ -63,7 +63,7 @@ async facePoints => {
   // around the forearm and any hair rigidly attached to the head.
   const point = hands[0].position.clone()
   const vertices = []
-  const eyes = []
+  const eyeLevel = reviewEyeLevel(facePoints)
   const roles = new Map()
   const parts = []
   function surface(bones, owns) {
@@ -87,8 +87,15 @@ async facePoints => {
     hand.traverse(node=>bones.push(node))
     return surface(bones, (a,b,c)=>a+b+c>2.4)
   })
+  // Both hair and an accessory can share torso bones. Use their actual
+  // material ownership to compare the two complete skinned surfaces.
+  const accessory = {box:torso.box.clone(), faces:[]}
+  const hair = {box:torso.box.clone(), faces:[]}
+  const hasAccessory = reviewMeshes.some(({mesh})=>mesh.material.name?.startsWith('rearAttachment '))
   for (const {mesh} of reviewMeshes) {
     if (!mesh.isSkinnedMesh) continue
+    const group = hasAccessory && (mesh.material.name?.startsWith('rearAttachment ') ? accessory :
+      mesh.material.name?.startsWith('hair ') ? hair : null)
     const {skinIndex, skinWeight} = mesh.geometry.attributes
     const role = mesh.skeleton.bones.map(bone => roles.get(bone))
     const index = mesh.geometry.index.array
@@ -107,31 +114,10 @@ async facePoints => {
       }
       return positions[i]
     }
-    // Locate each eye once in the front texture. Use the same skinned
-    // vertices as the contact audit, including on a single-piece body.
-    if (facePoints && ['head front','body front'].includes(mesh.material.name)) {
-      const uv = mesh.geometry.attributes.uv
-      const {width,height} = mesh.material.map.image
-      for (const k of [0,2]) {
-        const x = facePoints[k]/width, y = facePoints[k+1]/height
-        for (let i=0; i<index.length; i+=3) {
-          const a=index[i], b=index[i+1], c=index[i+2]
-          const ax=uv.getX(a), ay=uv.getY(a)
-          const bx=uv.getX(b)-ax, by=uv.getY(b)-ay
-          const cx=uv.getX(c)-ax, cy=uv.getY(c)-ay
-          const det=bx*cy-by*cx
-          if (!det) continue
-          const s=((x-ax)*cy-(y-ay)*cx)/det
-          const t=((y-ay)*bx-(x-ax)*by)/det
-          if (s<0 || t<0 || s+t>1) continue
-          eyes.push([vertex(a),vertex(b),vertex(c),s,t])
-          break
-        }
-      }
-    }
     for (let i=0; i<index.length; i+=3) {
       const a=index[i], b=index[i+1], c=index[i+2]
       const u=weights[a], v=weights[b], w=weights[c]
+      if (group) group.faces.push({points:[vertex(a),vertex(b),vertex(c)], box:group.box.clone()})
       for (let k=0; k<parts.length; k++) {
         if (!parts[k].owns(u[k],v[k],w[k])) continue
         parts[k].faces.push({points:[vertex(a),vertex(b),vertex(c)], box:player.active.bounds.clone()})
@@ -139,6 +125,9 @@ async facePoints => {
       }
     }
   }
+
+  const checkHair = accessory.faces.length>0 && hair.faces.length>0
+  if (checkHair) parts.push(accessory, hair)
 
   // Partition once in the initial pose. Refit the bounds after skinning
   // every frame so a rotated sleeve stays inside its search volume.
@@ -248,11 +237,7 @@ async facePoints => {
     a.getWorldPosition(a.position.clone()).distanceTo(b.getWorldPosition(b.position.clone())))
   const rest = lengths()
   function aboveEyes() {
-    let level = 0
-    for (const [a,b,c,s,t] of eyes) {
-      point.copy(a).multiplyScalar(1-s-t).addScaledVector(b,s).addScaledVector(c,t)
-      level += point.project(player.camera).y*.5
-    }
+    const level = eyeLevel(player.camera)
     return hands.map(hand=>hand.getWorldPosition(point).project(player.camera).y > level)
   }
   window.reviewHands = async ({action, start, times}) => {
@@ -279,8 +264,11 @@ async facePoints => {
         sleeves = [l/Math.max(1, fullL), r/Math.max(1, fullR)]
       }
       const [overlap,hit,crossings,face,body] = contacts()
-      const raised = action && eyes.length===2 ? aboveEyes() : null
-      return [left, right, leftMask, rightMask, edge, drift, overlap, hit, sleeves, crossings, face, body, raised]
+      const raised = action && eyeLevel ? aboveEyes() : null
+      const row = [left, right, leftMask, rightMask, edge, drift, overlap, hit, sleeves, crossings, face, body]
+      if (checkHair) row.push(intersects(accessory, hair))
+      row.push(raised)
+      return row
     })
   }
   return [width, gl.drawingBufferHeight]

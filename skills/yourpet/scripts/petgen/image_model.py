@@ -325,6 +325,13 @@ def build(parts_file, output, rig_file=None):
     regions, observed = [], []
     profile_sheets = {}
     for part in source['parts']:
+        if part.get('surface') == 'rearAttachment':
+            from .sheet_attachment import rear_volume
+            garment = regions[part_names.index('outfit')]
+            regions.append(rear_volume(root/part['backPng'], root/part['sidePng'], part['outlines'],
+                                       figure_height, garment['positions']))
+            observed.append(None)
+            continue
         if part.get('surface') == 'neck':
             from .sheet_rig import neck_volume
             regions.append(neck_volume(rest, part['skin']))
@@ -436,7 +443,8 @@ def build(parts_file, output, rig_file=None):
     for part, region in zip(source['parts'], regions, strict=True):
         if 'drapeOver' in part:
             from .sheet_sections import drape_hair
-            drape_hair(region, by_name[part['drapeOver']], rest, figure_height, part.get('viewSections'))
+            drape_hair(region, by_name[part['drapeOver']], rest, figure_height,
+                       part.get('viewSections'), by_name.get('rearAttachment'))
         if 'cuff' in part:
             cuff = part['cuff']
             seat_cuff(region, rest[cuff['wrist']], rest[cuff['elbow']], cuff['palmWidth'])
@@ -454,6 +462,12 @@ def build(parts_file, output, rig_file=None):
             ids[:, :2] = [keys.index(bone) for bone in bones]
             weights[:, 0] = 1. - mix
             weights[:, 1] = mix
+            if 'pelvis_blend' in region:
+                bones = [*bones, 'hips']
+                blend = region['pelvis_blend']
+                ids[:, 2] = keys.index('hips')
+                weights[:, :2] *= 1. - blend[:, None]
+                weights[:, 2] = blend
             ids[weights == 0.] = 0
         source_normals = region['normals']
         if neck_fit is not None:

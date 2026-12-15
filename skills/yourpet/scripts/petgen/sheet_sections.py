@@ -114,7 +114,7 @@ def fit_section(region, part, height, profile):
     return dict(side_uv=uv, side_rgba=paint, classified_views=True, lateral=lateral)
 
 
-def drape_hair(hair, cloth, rest, height, sections=None):
+def drape_hair(hair, cloth, rest, height, sections=None, attachment=None):
     """Keep the long locks outside the back of the bodice and flaring skirt."""
     from scipy.ndimage import maximum_filter1d
     from .image_volume import _normals
@@ -163,4 +163,30 @@ def drape_hair(hair, cloth, rest, height, sections=None):
         outer = np.clip((clearance/height - .018)/.075, 0., 1.)
         outer *= outer*(3.-2.*outer)
         z += drape*(sweep*.83 - fullness*outer*(1-across**2)) - (1-drape)*root*(1-across**2)
+    if attachment is not None and y.max() >= attachment['positions'][:, 1].min():
+        # The profile includes the projecting accessory. Keep the central
+        # locks in the space between its raised end and the dressed back.
+        ax, ay, az = attachment['positions'].T
+        seat = -az <= np.interp(ay, rows, envelope) + .04*height
+        if seat.any():
+            gap = .018*height
+            shoulder = ay[seat].min() - gap
+            distance = np.maximum(ax.min()-x, x-ax.max())
+            middle = np.clip(1. - (distance-gap)/(.09*height), 0., 1.)
+            middle *= middle*(3.-2.*middle)
+            # Taper only the locks crossing the root. Remapping their length
+            # avoids collapsing the tips into one row of triangles.
+            start = min(nape, shoulder-.12*height)
+            amount = max(0., y.max()-shoulder) / (y.max()-start)
+            y -= middle * np.maximum(0., y-start) * amount
+            weight = np.clip((y-ay.min()+.16*height)/(.14*height), 0., 1.)
+            weight *= weight*(3.-2.*weight)
+            hair['pelvis_blend'] = weight*middle
+            raised = ay < shoulder
+            if raised.any():
+                front = np.interp(y, rows, envelope) + .004*height
+                room = np.maximum(0., (-az[raised]).min()-gap-front)
+                span = np.maximum(0., -z-front)
+                ratio = np.minimum(1., room/max(span[weight > 0].max(), 1.))
+                z += weight * middle * span * (1.-ratio)
     hair['normals'] = _normals(hair['positions'], hair['triangles'])

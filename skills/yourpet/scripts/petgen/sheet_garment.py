@@ -198,7 +198,8 @@ def garment(tile, rear, profile, part, height, rest):
         region[name + '_uv'] = (
             np.column_stack((np.clip(longitude, 0, 1) * (columns - 1), tt * (rows - 1))) + 0.5
         ) / (columns, rows)
-    _attachment(region, front, part, height)
+    if not part.get('separateExtension'):
+        _attachment(region, front, part, height)
     if rest is not None and part.get('sleeveClearance'):
         seat_collar(region['positions'], rest, height)
     region['normals'] = _normals(region['positions'], region['triangles'])

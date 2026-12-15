@@ -23,6 +23,7 @@ def parser():
     layer = chat.add_mutually_exclusive_group()
     layer.add_argument('--outer-layer', type=Path, help='Isolated back of a lined hood or veil, from crown to hem')
     layer.add_argument('--outer-region', type=Path, help='JSON polygon of visible outer fabric in the rear reference')
+    chat.add_argument('--rear-attachment', type=Path, help='Reviewed rear and profile outlines of a projecting accessory (JSON)')
     chat.add_argument('--video', type=Path, required=True)
     chat.add_argument('--private-report', type=Path,
                       help='Write the full result to a local JSON file and print only progress during production')
@@ -264,7 +265,7 @@ def dispatch(args):
     if args.command == 'from-chat':
         from .chat import run
         return run(args.image, args.video, back=args.back, side=args.side, outer=args.outer_layer,
-                   region=args.outer_region,
+                   region=args.outer_region, rear_attachment=args.rear_attachment,
                    workspace=args.workspace, sheet=args.sheet, profiles=args.profiles,
                    body=args.body, face=args.face, expressions=args.expressions, proportions=args.proportions,
                    actor=args.actor_track_id, selection=args.selection, outfit_of=args.outfit_of, rig_of=args.rig_of)
