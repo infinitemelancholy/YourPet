@@ -22,7 +22,7 @@ python "$source/scripts/install_skill.py" --source "$source"
 
 ## Create a pet
 
-Open a new Codex chat and attach front, back and side views of the same outfit along with an action video. Keep the back visible so YourPet can match the hair, seams and accessories.
+Open a new Codex chat and attach a full-length front image to start the skeleton. Include back and side views to match the hair, seams and accessories. Add an action video to animate the pet.
 
 > $yourpet Keep the freckles, braids and jacket. Follow the head tilt and wink in the clip. Export a transparent video.
 

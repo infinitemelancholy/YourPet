@@ -6,6 +6,16 @@ import numpy as np
 NECK_INSET = .005
 
 
+def check_landmarks(chin, hem, hair):
+    if not (.21 <= chin <= .47 and chin + .16 <= hem <= .99 and .15 <= hair <= 1.):
+        raise ValueError('Check the normalized chin, garment hem and hair-tip landmarks')
+
+
+def check_compact(shoulder, base, reach):
+    if not (.12 <= shoulder < base - .12 and .48 <= base <= .96 and .08 <= reach <= .62):
+        raise ValueError('Check the compact shoulder, body base and shoulder-to-tip length')
+
+
 def humanoid_skeleton(chin, standing=None):
     """Fit a bilateral rest pose. The photographed stance is not a bind pose."""
     center = 500.
@@ -71,6 +81,28 @@ def humanoid_skeleton(chin, standing=None):
         joints[side+'UpperArm'] = [arm,shoulder,.08*reach]
         joints[side+'LowerArm'] = [arm+sign*spread*elbow,shoulder+reach*elbow,.08*reach]
         joints[side+'Hand'] = [arm+sign*spread,shoulder+reach,.08*reach]
+    return joints
+
+
+def compact_skeleton(shoulder, base, reach, width, radius):
+    """Lay out the continuous head and torso and the two short limb chains in canvas units."""
+    center = 500.
+    hip = base - min(95., (1000-base)*.44)
+    joints = dict(hips=[center, hip], chest=[center, shoulder+.26*(hip-shoulder)],
+                  upperChest=[center, shoulder], neck=[center, shoulder*.75], head=[center, shoulder*.37])
+    # The arm and leg roots are buried inside the torso. These are the
+    # same attachment stations used by the registered cutouts.
+    arm = reach/.875
+    leg = (1000-hip)/.89
+    for side, sign in (('right', -1), ('left', 1)):
+        x = center + sign*.91*radius
+        for bone, at in zip(('UpperArm','LowerArm','Hand'), (.125,.4375,.75)):
+            joints[side+bone] = [x, shoulder+arm*(at-.125), radius*.44]
+        x = center + sign*.166*width
+        joints[side+'UpperLeg'] = [x, hip]
+        joints[side+'LowerLeg'] = [x, 1000-leg*.545]
+        joints[side+'Foot'] = [x, 1000-leg*.205]
+        joints[side+'Toes'] = [x, 1000-leg*.059, leg*.17]
     return joints
 
 

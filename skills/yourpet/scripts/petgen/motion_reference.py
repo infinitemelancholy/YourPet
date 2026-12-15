@@ -311,11 +311,13 @@ class DWPoseOpenCV:
             net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
             net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
 
-    def infer(self, rgb, *, allow_full_frame_inference=False):
+    def infer(self, rgb, *, allow_full_frame_inference=False, min_box_height=0):
         image = np.asarray(rgb)
         if image.ndim != 3 or image.shape[2] != 3 or image.dtype != np.uint8:
             raise ValueError("DWPose requires an HxWx3 uint8 RGB frame")
         boxes = self.detector.inference_detector(self.det_net, image)
+        if min_box_height:
+            boxes = [box for box in boxes if box[3] - box[1] >= min_box_height]
         detected = len(boxes) > 0
         inference_kind = "detected-person" if detected else "full-frame-inferred" if allow_full_frame_inference else "not-run"
         observations = []

@@ -6,7 +6,7 @@ from PIL import Image
 from scipy.ndimage import find_objects, label
 
 from .project import write_json
-from .sheet_rig import humanoid_skeleton, seat_collar
+from .sheet_rig import check_compact, check_landmarks, compact_skeleton, humanoid_skeleton, seat_collar
 
 
 def outer_texture(reference, region=None, *, with_origin=False):
@@ -88,8 +88,7 @@ def cutouts(sheet, top_count=4, bottom_count=4, *, optional_head=False):
 def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None, profiles=None, standing=None,
              identity=None, workspace=None, sections=None, rig=None, outer=None, region=None, attachment=None, views=None):
     """Use normalized top-to-sole landmarks, independent of the sheet's cell sizes."""
-    if not (.21 <= chin <= .47 and chin + .16 <= hem <= .99 and .15 <= hair <= 1.):
-        raise ValueError('Check the normalized chin, garment hem and hair-tip landmarks')
+    check_landmarks(chin, hem, hair)
     sheet = Path(sheet).resolve()
     mask, boxes = layout or cutouts(sheet, 2 if identity else 4)
     front, rear, *limbs = boxes[-6:]
@@ -319,16 +318,16 @@ def register(sheet, output, *, chin=.34, hem=.76, hair=.64, layout=None, profile
 
 def register_compact(sheet, output, shoulder=.36, base=.82, reach=.28, *, layout=None):
     """Fit an uninterrupted head and belly, with the limb roots buried in the silhouette."""
-    if not (.12 <= shoulder < base - .12 and .48 <= base <= .96 and .08 <= reach <= .62):
-        raise ValueError('Check the compact shoulder, body base and shoulder-to-tip length')
+    check_compact(shoulder, base, reach)
     sheet = Path(sheet).resolve()
     mask, (front, rear, *limbs) = layout or cutouts(sheet, top_count=2)
     shoulder, base, reach = 1000*shoulder, 1000*base, 1000*reach
     width = base * (front[2]-front[0])/(front[3]-front[1])
     center = 500.
-    hip = base - min(95., (1000-base)*.44)
-    joints = dict(hips=[center, hip], chest=[center, shoulder+.26*(hip-shoulder)],
-                  upperChest=[center, shoulder], neck=[center, shoulder*.75], head=[center, shoulder*.37])
+    scan = mask[front[1]+round(shoulder/base*(front[3]-front[1])), front[0]:front[2]]
+    radius = width * scan.sum() / (2*len(scan))
+    joints = compact_skeleton(shoulder, base, reach, width, radius)
+    hip = joints['hips'][1]
     parts = []
 
     def place(name, box, bones, x, y, w, h, depth, thickness, **extra):
@@ -339,8 +338,6 @@ def register_compact(sheet, output, shoulder=.36, base=.82, reach=.28, *, layout
     # this shape would stretch or fold the eyes during a head turn.
     place('body', front, ['hips', 'spine', 'chest', 'upperChest'], center-width/2, 0.,
           width, base, 0., width*.94, rearCrop=rear, sleeveClearance=True)
-    scan = mask[front[1]+round(shoulder/base*(front[3]-front[1])), front[0]:front[2]]
-    radius = width * scan.sum() / (2*len(scan))
     for i, (side, sign) in enumerate((('right', -1), ('left', 1))):
         arm = [side+k for k in ('UpperArm','LowerArm','Hand')]
         box = limbs[i]
@@ -349,25 +346,26 @@ def register_compact(sheet, output, shoulder=.36, base=.82, reach=.28, *, layout
         def axis(at):
             row = mask[box[1]+int(at*(box[3]-box[1])), box[0]:box[2]]
             return (np.flatnonzero(row).mean()+.5)/len(row)*arm_w
-        z = radius*.44
+        socket, _, z = joints[arm[0]]
         # If the arm is nearly as thick as the upper link is long, a buried
         # socket leaves no room to pivot the elbow clear of the body. Keep at
         # least half the arm radius embedded at the shoulder.
         upper_length = arm_h*(.4375-.125)
         clearance = np.clip(.5*arm_w-.6*upper_length, 0., .25*arm_w)
-        x = center + sign*(radius*.91+clearance) - axis(.125)
+        x = socket + sign*clearance - axis(.125)
         y = shoulder - arm_h*.125
         for name, at in zip(arm, (.125,.4375,.75)):
-            joints[name] = [x+axis(at), y+arm_h*at, z]
+            joints[name][0] = x+axis(at)
         place(side+'Arm', box, arm, x, y, arm_w, arm_h, z, arm_w*.84,
               depthProfile=[[0,0,1],[.63,0,.84],[.84,.006,.52],[1,.006,.4]])
         leg = [side+k for k in ('UpperLeg','LowerLeg','Foot','Toes')]
         box = limbs[i+2]
         h = (1000-hip)/.89
         w = min(width*.36, h*(box[2]-box[0])/(box[3]-box[1]))
-        x = center + sign*max(w*.52, width*.166)
+        x = center + sign*max(w*.52, abs(joints[leg[0]][0]-center))
         y = 1000-h
-        joints.update(zip(leg, ([x,hip], [x,y+h*.455], [x,y+h*.795], [x,y+h*.941,h*.17])))
+        for name in leg:
+            joints[name][0] = x
         place(side+'Leg', box, leg, x-w/2, y, w, h, 0., w,
               depthProfile=[[0,0,1],[.7,0,.8],[.8,0,.86],[.94,h*.000095,1.36],[1,h*.000095,1.35]])
     recipe = dict(front=str(sheet), imageSize=list(mask.shape[::-1]), heightPixels=1000,

@@ -11,7 +11,7 @@ from petgen import project, sheet_model, wardrobe
 from petgen.chat import _previous_artwork
 from petgen.face_landmarks import locate
 from petgen.face_topology import eyelids
-from petgen.sheet_proportions import _compact, _hair, _visible_tip, view_sections
+from petgen.sheet_proportions import _compact, _compact_base, _hair, _inset_bounds, _visible_tip, view_sections
 from petgen.sheet_rig import humanoid_skeleton, seat_collar
 
 
@@ -337,6 +337,37 @@ class ChatArtworkTest(unittest.TestCase):
         self.assertIsNone(_compact(body, pieces))
         body[155:, 72:88] = False
         self.assertAlmostEqual(_compact(body, pieces)[1], .775)
+
+    def test_floor_gap_ignores_an_armhole_and_a_round_backdrop(self):
+        from petgen.chat import run
+
+        y, x = np.ogrid[:240, :200]
+        feet = (y >= 180) & (np.abs(np.abs(x-100)-37) < 24)
+        torso = (y < 202) & (abs(x-100) <= 79)
+        torso[123:165, 88:117] = False
+        self.assertIsNone(_compact_base(torso | (y >= 180)))
+        self.assertIsNone(_compact_base(feet | ((x-100)**2+(y-104)**2 < 99**2)))
+        with TemporaryDirectory() as temp:
+            file = Path(temp)/'front.png'
+            Image.fromarray(np.where(feet | torso, 0, 255).astype('uint8')).save(file)
+            result = run(file, body='compact')
+            self.assertEqual(result['required'], ['back', 'video'])
+            self.assertAlmostEqual(result['bodyFit']['measuredBase'], 202/240)
+            self.assertTrue(result['bodyFit']['provisionalArms'])
+            self.assertEqual(len(result['skeleton']['joints']['spine']), 3)
+            self.assertEqual(list(file.parent.iterdir()), [file])
+
+    def test_standing_crop_excludes_the_stand_and_requires_both_feet(self):
+        points = {'face_8': [90, 220]}
+        for side, x in [('left_', 68), ('right_', 116)]:
+            for joint, y in zip(('eye','shoulder','hip','knee','ankle','heel'), (170,240,440,590,730,750)):
+                points[side+joint] = [x, y]
+        self.assertEqual(_inset_bounds(points, 1000), (95, 760))
+        points['left_knee'][1] = 740
+        self.assertIsNone(_inset_bounds(points, 1000))
+        points['left_knee'][1] = 590
+        del points['right_heel']
+        self.assertIsNone(_inset_bounds(points, 1000))
 
     def test_face_is_local_to_the_registered_surface_and_requires_a_lip(self):
         with TemporaryDirectory() as tmp:

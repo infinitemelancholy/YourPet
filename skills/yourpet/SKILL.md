@@ -21,7 +21,9 @@ For development, debugging or an explicit request to see the process, use the de
 
 ## Character views and action video in chat
 
-Use the uploaded rear view of the same outfit for the back. Preserve the visible pattern, colours, seam locations and coverage. Never infer the rear design from the front. If the rear view is missing or obscures necessary details, ask for that view. On `needs_back`, request the missing reference before creating artwork. Only use a supplied, reviewed sheet in place of the reference if it already shows the rear design.
+Start from a front image with `python scripts/pet.py from-chat --image "<front>" --private-report "<job-folder>/front.json"`. Choose `--body compact` for a continuous head and belly. Read the proposed skeleton and the measured proportions before preparing any parts. Check the crown, soles and limb roots. A template head, unresolved silhouette or provisional arm span needs visual review.
+
+Use the supplied rear and side views whenever available. For missing angles, use the image tool to prepare matching full-length views from the available artwork and skeleton. Preserve visible patterns, colours, seams and coverage. Review the alignment and identify inferred details as estimates. When exact unseen details matter, use a reference showing them. Pass the reviewed views on the production call. A reviewed sheet can already contain rear views.
 
 For a lined hood, veil or cape covering the hair, put the inner surface in the rear hair cell. Trace the visible exterior in the supplied back view and pass its polygon as `--outer-region` with the initial references and on resume. Exclude the surroundings, exposed lining, hands and any other garment. If the exterior is already isolated, pass it as `--outer-layer` instead. Verify the hood, both profiles and the back against the original views. Check the skirt hem separately from the cloak.
 

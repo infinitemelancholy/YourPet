@@ -2,7 +2,7 @@
 import cv2
 import numpy as np
 from PIL import Image, ImageOps
-from scipy.ndimage import gaussian_filter, gaussian_filter1d
+from scipy.ndimage import gaussian_filter, gaussian_filter1d, minimum_filter1d
 
 from .motion_reference import DWPoseOpenCV
 
@@ -38,20 +38,26 @@ def _garment_error(subject, pixels, mask):
     return best
 
 
-def _figure(reference, garment, *, paired=False):
+def _figure(reference, garment, *, paired=False, allow_photo=False):
     with Image.open(reference) as source:
         source = ImageOps.exif_transpose(source).convert('RGBA')
         source.thumbnail((1536, 2048))
         rgba = np.asarray(source)
     rgb, mask = rgba[:, :, :3], rgba[:, :, 3] >= 128
     if mask.mean() > .985:
-        # A solid studio background also gives a usable silhouette. Avoid
-        # treating a busy scene or a cropped portrait as a standing figure.
+        # Only a front view can use the whole-body detector to separate
+        # someone from a textured background. Profiles need a real outline.
         border = np.vstack((rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]))
         background = np.median(border, axis=0)
-        noise = np.percentile(np.max(abs(border-background), axis=1), 87)
+        error = np.max(abs(border-background), axis=1)
+        noise = np.percentile(error, 87)
         if noise > 48:
-            return None
+            # A tight crop can touch both the top and the bottom. Keep a
+            # flat background if it occupies most of the border and corners.
+            corners = rgb[[0, -1]][:, [0, -1]]
+            if (error <= 8).mean() < .60 or np.max(abs(corners-background)) > 8:
+                return (rgb, None) if allow_photo else None
+            noise = 0
         mask = np.max(abs(rgb-background), axis=2) > max(25, noise)
     _, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8))
     figures = []
@@ -80,20 +86,66 @@ def _figure(reference, garment, *, paired=False):
     return None
 
 
-def _compact(solid, pieces):
-    # Locate the belly where the single silhouette splits above both feet.
+def _compact_base(solid):
+    """Find the cleft between two feet, connected to the floor below."""
     h, w = solid.shape
-    middle = solid[:, w//3:2*w//3]
-    # A tapered belly can leave the sides of the middle third empty.
-    # Only count a gap with material on both sides of the missing run.
-    inner = np.maximum.accumulate(solid, axis=1) & np.maximum.accumulate(solid[:, ::-1], axis=1)[:, ::-1]
-    open_rows = (inner[:, w//3:2*w//3] & ~middle).any(axis=1)
-    below = max(round(.48*h), _width(solid).argmax())
-    gap = gaussian_filter1d(open_rows.astype(float), max(1., h*.01))
-    split = np.flatnonzero(gap[below:round(.96*h)] > .5)
-    if not split.size:
+    # Scan up from the sole line. Enclosed holes, e.g. between an elbow
+    # and the chest, cannot establish the length of a leg.
+    floor = np.where(solid.any(0), h-solid[::-1].argmax(0), 0)
+    soles = minimum_filter1d(floor, max(1, round(.02*h)))
+    support = np.minimum(np.maximum.accumulate(soles), np.maximum.accumulate(soles[::-1])[::-1])
+    depth = support-floor
+    gap = (depth >= max(2, .015*h)) & (floor >= .48*h) & (floor <= .96*h) & (support >= .82*h)
+    # Estimate the trunk axis from the thick central mass. A single long
+    # ear or tail can offset the centre of the bounding rectangle.
+    distance = cv2.distanceTransform(np.pad(solid.astype(np.uint8), 1), cv2.DIST_L2,
+                                     cv2.DIST_MASK_PRECISE)[1:-1, 1:-1]
+    centre = np.median(distance[round(.35*h):round(.70*h)].argmax(1))
+    offset = abs(np.arange(w)-centre)
+    gap &= offset <= .19*h
+    if not gap.any():
         return None
-    base = (below+split[0])/h
+    # On a circular badge a point below the disc can be a shoe, but
+    # the disc itself obscures the root of the leg.
+    y, x = np.unravel_index(distance.argmax(), distance.shape)
+    radius = distance[y, x]
+    if radius > .30*h:
+        angles = np.arange(128)*np.pi/64
+        rim = 1.025*radius
+        row = np.rint(y+rim*np.sin(angles)).astype(int)
+        col = np.rint(x+rim*np.cos(angles)).astype(int)
+        inside = (row >= 0) & (col >= 0) & (row < h) & (col < w)
+        # Arms, ears and a tail can break much of the circle. A third
+        # of its circumference matching within 2.5% still obscures depth.
+        if solid[row[inside], col[inside]].sum() < 2*len(angles)/3:
+            return None
+    score = support+np.minimum(depth, .19*h)-.5*offset
+    pivot = np.argmax(np.where(gap, score, -np.inf))
+    middle = gap & (abs(np.arange(w)-pivot) <= .025*h)
+    return float(np.median(floor[middle])/h)
+
+
+def compact_outline(reference, proportions=None):
+    """Measure the continuous body before a cutout sheet is available."""
+    figure = _figure(reference, None)
+    if figure is None:
+        return None
+    _, mask = figure
+    base = _compact_base(mask)
+    if base is None and not proportions:
+        return None
+    shoulder, end, reach = proportions or (.55*base, base, .32*base)
+    width = _width(mask)[:round(end*len(mask))]
+    level = shoulder/end
+    radius = _band(width, level-.05, level+.05)/2
+    return base, (shoulder, end, reach), float(np.percentile(width, 80)), float(radius)
+
+
+def _compact(solid, pieces):
+    h = len(solid)
+    base = _compact_base(solid)
+    if base is None:
+        return None
     # The leg and arm cutouts share a drawing scale. Use the same hidden
     # root fractions as register_compact to recover the shoulder-to-tip span.
     hip = base - min(.095, (1-base)*.44)
@@ -131,15 +183,7 @@ def _compact(solid, pieces):
     return None
 
 
-def _standing(image):
-    h = len(image)
-    pad = round(.04*h)
-    query = np.pad(image, ((pad, pad), (pad, pad), (0, 0)), constant_values=247)
-    people = DWPoseOpenCV().infer(query, allow_full_frame_inference=True)['observations']
-    if len(people) != 1:
-        return None
-    pose = {p['name']: np.array([p['x']-pad, p['y']-pad])/h
-            for p in people[0]['joints'] if p['score'] >= .30}
+def _standing(pose):
     if not {'face_8', 'left_hip', 'right_hip', 'left_ankle', 'right_ankle'} <= pose.keys():
         return None
     source_chin = pose['face_8'][1]
@@ -148,16 +192,93 @@ def _standing(image):
     if not (.07 < source_chin < .47 and source_chin+.15 < hip < .73
             and hip < min(ankles) and .78 < max(ankles) < 1.04):
         return None
+    if any(side+'_knee' in pose and pose[side+'_knee'][1] >= pose[side+'_ankle'][1]
+           for side in ('left', 'right')):
+        return None
     # Keep the measured head on figures up to four heads tall. Transition
     # continuously to chibi proportions for a six-head or taller subject.
     chin = max(source_chin, np.interp(source_chin, [1/6, 1/4], [.30, .25]))
     return dict(points=pose, chin=chin, hip=hip, ankles=ankles, original=source_chin)
 
 
+def _inset_bounds(points, height):
+    """Find crown and soles on a printed panel without a person box."""
+    if 'face_8' not in points:
+        return None
+    eyes, soles = [], []
+    for side in ('left_', 'right_'):
+        chain = [side+j for j in ('eye', 'shoulder', 'hip', 'knee', 'ankle')]
+        feet = [points[side+j][1] for j in ('heel', 'big_toe', 'small_toe') if side+j in points]
+        if not feet or not set(chain) <= points.keys():
+            return None
+        eye, shoulder, hip, knee, ankle = [points[j][1] for j in chain]
+        if not (eye < shoulder < hip < knee < ankle <= max(feet) <= height):
+            return None
+        eyes.append(eye)
+        soles.append(max(feet))
+    eye = np.mean(eyes)
+    jaw = points['face_8'][1]-eye
+    if jaw <= 0 or min(soles)-eye < .4*height:
+        return None
+    return max(0, round(eye-1.5*jaw)), min(height, round(max(soles)+.2*jaw))
+
+
 def standing_reference(reference, garment=None):
     """Resolve a standing pose from the selected character, before binding its parts."""
-    figure = _figure(reference, garment)
-    return figure, _standing(figure[0]) if figure is not None else None
+    figure = _figure(reference, garment, allow_photo=True)
+    if figure is None:
+        return None, None
+    image, solid = figure
+    h = len(image)
+    pad = round(.04*h)
+    query = np.pad(image, ((pad, pad), (pad, pad), (0, 0)), constant_values=247)
+    # A detector box around a boot or the lower half of a cutout would
+    # discard the face. Use the entire isolated figure in that case.
+    panel = solid is None or solid.mean() > .85
+    people = DWPoseOpenCV().infer(query, allow_full_frame_inference=True,
+                                  min_box_height=(.40 if panel else .60)*h)['observations']
+    if len(people) != 1:
+        return (None if panel else figure), None
+    person = people[0]
+    points = {p['name']: np.array([p['x']-pad, p['y']-pad])
+              for p in person['joints'] if p['score'] >= .30}
+    x = y = 0
+    if panel:
+        if person['inferenceKind'] == 'detected-person':
+            x, y, right, bottom = np.maximum(0, np.rint(person['bbox']).astype(int) - pad)
+            image = image[y:bottom, x:right]
+        else:
+            bounds = _inset_bounds(points, h)
+            if bounds is None:
+                return None, None
+            y, bottom = bounds
+            image = image[y:bottom]
+    height, width = image.shape[:2]
+    pose = {name: (p-[x, y])/height for name, p in points.items()}
+    standing = _standing(pose)
+    if not panel:
+        return figure, standing
+    if standing is None or abs(standing['ankles'][0]-standing['ankles'][1]) > .16:
+        return None, None
+    # Segment at a fixed scale after finding both feet. Keep background
+    # colours out of the hem and hair measurements.
+    scale = min(1., 480/height)
+    sample = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    labels = np.full(sample.shape[:2], cv2.GC_PR_BGD, np.uint8)
+    size = len(sample)
+    paths = []
+    for side in ('left', 'right'):
+        for chain in [(side+'_eye', 'face_8', side+'_shoulder', side+'_hip', side+'_knee',
+                       side+'_ankle', side+'_big_toe'),
+                      (side+'_shoulder', side+'_elbow', side+'_wrist')]:
+            points = [pose[j] for j in chain if j in pose]
+            if len(points) > 1:
+                paths.append(np.rint(np.array(points)*size).astype(np.int32))
+    for thickness, label in [(.11, cv2.GC_PR_FGD), (.015, cv2.GC_FGD)]:
+        cv2.polylines(labels, paths, False, label, max(1, round(size*thickness)))
+    cv2.grabCut(sample, labels, None, None, None, 3, cv2.GC_INIT_WITH_MASK)
+    solid = cv2.resize(labels & 1, (width, height), interpolation=cv2.INTER_NEAREST).astype(bool)
+    return (image, solid), standing
 
 
 def view_sections(views, chin, *, colours=None):

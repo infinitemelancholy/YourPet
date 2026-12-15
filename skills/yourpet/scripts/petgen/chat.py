@@ -112,14 +112,39 @@ def _previous_artwork(projects, image_id, body, angles=None):
     return design
 
 
-def run(image, video, *, back=None, side=None, outer=None, region=None, rear_attachment=None, workspace=None, sheet=None,
+def _front_fit(image, body, proportions, source):
+    """Measure the front before commissioning or registering the cutouts."""
+    from .sheet_proportions import compact_outline, standing_reference
+    from .sheet_rig import check_compact, check_landmarks, compact_skeleton, humanoid_skeleton
+
+    if proportions:
+        (check_compact if body == 'compact' else check_landmarks)(*proportions)
+    if body == 'compact':
+        from .image_model import source_points
+        outline = compact_outline(image, proportions)
+        if not outline:
+            return dict(bodyFit=dict(source='unresolved'))
+        base, (shoulder, end, reach), width, radius = outline
+        # The silhouette gives the leg split and trunk size. Shoulder and
+        # reach remain provisional until the individual arms are available.
+        rest = compact_skeleton(1000*shoulder, 1000*end, 1000*reach, 1000*width, 1000*radius)
+        joints = {name: point.tolist() for name, point in source_points(rest).items()}
+        return dict(bodyFit=dict(source=source or 'silhouette', measuredBase=base,
+                                 width=width, provisionalArms=not proportions),
+                    skeleton=dict(height=1000, joints=joints))
+    _, standing = standing_reference(image)
+    chin = proportions[0] if proportions else round(float(standing['chin']), 3) if standing else .34
+    return dict(headFit=_head_fit(standing, chin, source),
+                skeleton=dict(height=1000, chin=chin, joints=humanoid_skeleton(chin, standing)))
+
+
+def run(image, video=None, *, back=None, side=None, outer=None, region=None, rear_attachment=None, workspace=None, sheet=None,
         profiles=None, body=None, face=None, expressions=None,
         proportions=None, actor=None, selection=None, outfit_of=None, rig_of=None):
     from .motion_reference import analyze_project_motion
     from . import wardrobe
 
     image_id = project.sha256(image)
-    video_id = project.sha256(video)
     supplied = {k: v for k, v in [('back', back), ('side', side), ('outer', outer), ('region', region)] if v}
     if rear_attachment:
         if not back or not side or body == 'compact':
@@ -128,6 +153,14 @@ def run(image, video, *, back=None, side=None, outer=None, region=None, rear_att
     angles = {k: project.sha256(v) for k, v in supplied.items()}
     if angles.get('back') == image_id:
         raise ValueError('Use a separate rear view of the same character and outfit for --back')
+    if video is None:
+        if any((outfit_of, rig_of, actor, selection, sheet, profiles, expressions, face, outer, region, rear_attachment)):
+            raise ValueError('The front-only pass takes character views, body type and proportions. Add --video for production options.')
+        body = body or 'humanoid'
+        fit = _front_fit(image, body, proportions, 'explicit' if proportions else None)
+        required = ['video'] if back else ['back', 'video']
+        return dict(status='needs_'+required[0], required=required, imageSha256=image_id, body=body, **fit)
+    video_id = project.sha256(video)
     key = image_id[:16] + '-' + video_id[:16]
     key += ''.join('-'+k[0]+v[:16] for k, v in angles.items())
     base = wardrobe.character(outfit_of) if outfit_of else None
@@ -265,20 +298,14 @@ def run(image, video, *, back=None, side=None, outer=None, region=None, rear_att
                 context['skeleton'] = dict(height=1000, chin=identity['proportions'][0], joints=identity['joints'])
             elif body == 'compact':
                 template = 'chat-compact.md'
+                context.update(_front_fit(context['image'], body, proportions, proportion_source))
             else:
                 template = 'chat-sheet.md'
                 if rig:
                     context['headFit'] = _head_fit(None, rig['chin'], 'sharedRig')
                     context['skeleton'] = dict(height=1000, chin=rig['chin'], joints=rig['joints'])
                 else:
-                    from .sheet_proportions import standing_reference
-                    from .sheet_rig import humanoid_skeleton
-                    _, standing = standing_reference(context['image'])
-                    chin = round(float(standing['chin']), 3) if standing else .34
-                    if proportions:
-                        chin = proportions[0]
-                    context['headFit'] = _head_fit(standing, chin, proportion_source)
-                    context['skeleton'] = dict(height=1000, chin=chin, joints=humanoid_skeleton(chin, standing))
+                    context.update(_front_fit(context['image'], body, proportions, proportion_source))
                 context['profilePrompt'] = (refs/'chat-profiles.md').read_text('utf8')
             prompt = (refs/template).read_text('utf8')
             if 'rearAttachment' in context:
