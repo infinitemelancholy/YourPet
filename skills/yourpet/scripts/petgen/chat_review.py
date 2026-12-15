@@ -74,8 +74,8 @@ def inspect(base, video, *, face=None, wrists=None):
             overlaps = 0
             intersections = 0
             first_intersection = None
-            hair_hits = None
-            first_hair = None
+            surface_hits = {}
+            first_surface = {}
             peak = 0.
             clipped = 0
             drift = 0.
@@ -86,12 +86,11 @@ def inspect(base, video, *, face=None, wrists=None):
                     times[-1] = video['terminalSampleSeconds']
                 rows = page.evaluate('q=>reviewHands(q)', dict(action=action, start=start, times=times))
                 for t, sample in zip(times, rows, strict=True):
-                    left, right, mask_l, mask_r, edge, delta, overlap, hit, sleeves, *arm_contacts, above = sample
-                    if len(arm_contacts) > len(contact_keys):
-                        touches_hair = arm_contacts.pop()
-                        hair_hits = (hair_hits or 0) + touches_hair
-                        if touches_hair and first_hair is None:
-                            first_hair = t
+                    left, right, mask_l, mask_r, edge, delta, overlap, hit, sleeves, *arm_contacts, surfaces, above = sample
+                    for pair, touches in surfaces.items():
+                        surface_hits[pair] = surface_hits.get(pair, 0) + touches
+                        if touches:
+                            first_surface.setdefault(pair, t)
                     if above is not None:
                         clock.append(t)
                         poses.append(above)
@@ -113,7 +112,7 @@ def inspect(base, video, *, face=None, wrists=None):
                     drift = max(drift, delta)
                     overlaps += overlap > .2
                     peak = max(peak, overlap)
-                    if first is None and (edge or hit or overlaps or hair_hits or any(missing) or any(small)
+                    if first is None and (edge or hit or overlaps or first_surface or any(missing) or any(small)
                                           or any(x is not None for x in first_contact.values()) or drift > 1e-5):
                         first = t
             result[mode] = dict(samples=count, fps=fps, missingHands=missing, below20Percent=small,
@@ -123,8 +122,9 @@ def inspect(base, video, *, face=None, wrists=None):
             for key, counts in contacts.items():
                 result[mode][key+'Frames'] = counts
                 result[mode]['first'+key[0].upper()+key[1:]+'Seconds'] = first_contact[key]
-            if hair_hits is not None:
-                result[mode].update(hairAttachmentIntersectionFrames=hair_hits, firstHairAttachmentSeconds=first_hair)
+            for pair, count in surface_hits.items():
+                result[mode][pair+'IntersectionFrames'] = count
+                result[mode]['first'+pair[0].upper()+pair[1:]+'Seconds'] = first_surface.get(pair)
             if forearms:
                 fractions = [median(side) for side in zip(*forearms)]
                 result[mode]['medianForearmVisibility'] = fractions

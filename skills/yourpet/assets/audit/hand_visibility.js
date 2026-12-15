@@ -91,11 +91,19 @@ async facePoints => {
   // material ownership to compare the two complete skinned surfaces.
   const accessory = {box:torso.box.clone(), faces:[]}
   const hair = {box:torso.box.clone(), faces:[]}
-  const hasAccessory = reviewMeshes.some(({mesh})=>mesh.material.name?.startsWith('rearAttachment '))
+  const skirt = {box:torso.box.clone(), faces:[]}
+  const legs = {box:torso.box.clone(), faces:[]}
+  const names = reviewMeshes.map(({mesh})=>[mesh.material].flat()[0].name)
+  const hasAccessory = names.some(name=>name.startsWith('rearAttachment '))
+  const lined = names.includes('outfit lining')
   for (const {mesh} of reviewMeshes) {
     if (!mesh.isSkinnedMesh) continue
-    const group = hasAccessory && (mesh.material.name?.startsWith('rearAttachment ') ? accessory :
-      mesh.material.name?.startsWith('hair ') ? hair : null)
+    const name = [mesh.material].flat()[0].name
+    let group
+    if (hasAccessory && name.startsWith('rearAttachment ')) group = accessory
+    else if (hasAccessory && name.startsWith('hair ')) group = hair
+    else if (lined && name.startsWith('outfit ')) group = skirt
+    else if (lined && /^(left|right)Leg /.test(name)) group = legs
     const {skinIndex, skinWeight} = mesh.geometry.attributes
     const role = mesh.skeleton.bones.map(bone => roles.get(bone))
     const index = mesh.geometry.index.array
@@ -128,6 +136,8 @@ async facePoints => {
 
   const checkHair = accessory.faces.length>0 && hair.faces.length>0
   if (checkHair) parts.push(accessory, hair)
+  const checkSkirt = skirt.faces.length>0 && legs.faces.length>0
+  if (checkSkirt) parts.push(skirt, legs)
 
   // Partition once in the initial pose. Refit the bounds after skinning
   // every frame so a rotated sleeve stays inside its search volume.
@@ -265,10 +275,10 @@ async facePoints => {
       }
       const [overlap,hit,crossings,face,body] = contacts()
       const raised = action && eyeLevel ? aboveEyes() : null
-      const row = [left, right, leftMask, rightMask, edge, drift, overlap, hit, sleeves, crossings, face, body]
-      if (checkHair) row.push(intersects(accessory, hair))
-      row.push(raised)
-      return row
+      const surfaces = {}
+      if (checkHair) surfaces.hairAttachment = intersects(accessory, hair)
+      if (checkSkirt) surfaces.skirtLeg = intersects(skirt, legs)
+      return [left, right, leftMask, rightMask, edge, drift, overlap, hit, sleeves, crossings, face, body, surfaces, raised]
     })
   }
   return [width, gl.drawingBufferHeight]
