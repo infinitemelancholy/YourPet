@@ -2,6 +2,8 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from .motion_reference import MAX_ROTATION_BRIDGE_MS
+
 
 def _unit(v):
     return v/np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1.e-8)
@@ -69,6 +71,13 @@ def fit_body(rows, times, worlds, names, smooth, rest):
             following = i[np.minimum(nearest, len(i)-1)]
             gap = np.minimum(abs(times-times[prev]), abs(times-times[following]))
             measured = np.clip((.33-gap)/.14, 0., 1.)
+        else:
+            # Both the leg and the torso supporting its hinge can disappear
+            # behind a raised knee. Bridge only bounded gaps in this shot.
+            for before, after in zip(i, i[1:]):
+                first = before + 1
+                if first < after and 1000*(times[after]-times[first]) <= MAX_ROTATION_BRIDGE_MS + 1e-6:
+                    measured[first:after] = True
         return curve.transpose(1, 0, 2), smooth(measured.astype(float), .055)
 
     trunk, seen = track('torso')

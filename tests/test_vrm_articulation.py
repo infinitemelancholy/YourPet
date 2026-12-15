@@ -101,6 +101,22 @@ class ArticulationTest(unittest.TestCase):
         np.testing.assert_allclose(world[2, 4, :, 1], [0., 1., 0.], atol=1.e-6)
         self.assertLess(world[2, 2, 2, 1], world[2, 0, 2, 1])
 
+    def test_lifted_knee_keeps_depth_only_across_a_short_bounded_dropout(self):
+        names = ['hips', 'leftUpperLeg', 'leftLowerLeg', 'leftFoot']
+        torso = [[.12, 0., 0.], [-.12, 0., 0.], [.18, -.45, 0.], [-.18, -.45, 0.]]
+        leg = [[.12, 0., 0.], [.12, 0., .4], [.12, .4, .4],
+               [.12, .45, .36], [.12, .45, .53]]
+        times = np.arange(15)/30
+        rows = [dict(details=dict(body=dict(torso=torso))) for _ in times]
+        for i in (3, 4, 5):
+            rows[i]['details']['body'].clear()
+        for i in (1, 2, 6, 7, 12, 13):
+            rows[i]['details']['body']['left'] = leg
+        world = np.tile(np.eye(3), (len(rows), len(names), 1, 1))
+        fit_body(rows, times, world, names, lambda x, sigma: x, None)
+        np.testing.assert_allclose(world[1:8, 1, 2, 1], 1., atol=1e-6)
+        np.testing.assert_allclose(world[[0, 8, 9, 10, 11, 14], 1, 2, 1], 0., atol=1e-6)
+
     def test_rear_view_wraps_without_a_false_front_pose(self):
         from scipy.ndimage import gaussian_filter1d
 

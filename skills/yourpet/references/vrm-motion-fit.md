@@ -34,7 +34,9 @@ Run `python scripts/setup_models.py --core --dwpose --gestures --pose-depth` bef
 | `leftFingers3D`, `rightFingers3D` | The hand supplied 21 landmarks for joint bends and finger spread. |
 | `leftFingers2D`, `rightFingers2D` | The projected fingers supplied visible bends and spread. Depth remains unknown. |
 
-Single-camera depth is an estimate. The solver fits the torso, scales bent arms to the character and estimates a hinge plane for each knee. Missing tracks fall back to projected directions. For a supported turn, `motion.pivotTurns` records the interval, support foot, angle and number of rear-view cues. The solver interpolates body poses between the two frontal stances. Check those intervals against the original footage, especially when the performer's back hides the limbs.
+Single-camera depth is an estimate. The solver fits the torso, scales bent arms to the character and estimates a hinge plane for each knee. If a torso or leg track disappears for up to 100 ms between two measurements in the same shot, the solver interpolates that 3D chain to preserve the bend. Longer gaps and missing ends fade toward the projected pose. Coverage counts only measured chains. Check the ankle path through crossed steps and high lifts.
+
+For a supported turn, `motion.pivotTurns` records the interval, support foot, angle and number of rear-view cues. The solver interpolates body poses between the two frontal stances. Check those intervals against the original footage, especially when the performer's back hides the limbs.
 
 For jumps, include the ground before takeoff and after landing. The solver compares the lower of the two visible forefeet against nearby planted positions and checks whether the hips rise with them. It uses the model's shoe bounds to position the soles during a crouch. A moving camera or hidden toes can make the height unreliable.
 
