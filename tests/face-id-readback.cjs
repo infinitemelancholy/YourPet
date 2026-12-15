@@ -1,21 +1,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const {spawn} = require('node:child_process');
-const {once} = require('node:events');
-const {existsSync, mkdtempSync, readFileSync, rmSync} = require('node:fs');
-const {createServer} = require('node:http');
-const os = require('node:os');
-const path = require('node:path');
 const test = require('node:test');
-const {setTimeout: delay} = require('node:timers/promises');
-
-const browser = [process.env.PET_GL_BROWSER, ...[
-  process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA,
-].filter(Boolean).flatMap(root => [
-  path.join(root, 'Google/Chrome/Application/chrome.exe'),
-  path.join(root, 'Microsoft/Edge/Application/msedge.exe'),
-])].find(file => file && existsSync(file));
+const {browser, runWebGL} = require('./helpers/webgl.cjs');
 
 const fixture = String.raw`
 async function inspectFaces() {
@@ -163,60 +150,28 @@ inspectFaces().then(result=>report({result}), error=>report({error:error.stack})
 test('the WebGL2 audit preserves coverage and writes the visible RGB24 triangle code', {
   skip: !browser && 'Chrome or Edge is needed for the real WebGL test', timeout:60000,
 }, async () => {
-  const profile = mkdtempSync(path.join(os.tmpdir(), 'pet-face-id-'));
-  const source = path.resolve(__dirname, '../skills/yourpet/assets/runtime/model-renderer.js');
-  const html = `<!doctype html><link rel="icon" href="data:,"><script>${readFileSync(source,'utf8')}</script><script>${fixture}</script>`;
-  const server = createServer();
-  const payload = new Promise(resolve => server.on('request', async (request,response) => {
-    if (request.method==='POST') {
-      const chunks=[];
-      for await (const chunk of request) chunks.push(chunk);
-      response.end();
-      resolve(JSON.parse(Buffer.concat(chunks).toString()));
-    } else response.writeHead(200, {'Content-Type':'text/html'}).end(html);
-  }));
-  server.listen(0,'127.0.0.1');
-  await once(server,'listening');
-  const chrome = spawn(browser, [
-    '--headless=new', '--no-first-run', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
-    `--user-data-dir=${profile}`, `http://127.0.0.1:${server.address().port}/`,
-  ], {stdio:'ignore', windowsHide:true});
-  const exited = once(chrome,'exit');
-  try {
-    const {result,error} = await Promise.race([
-      payload, exited.then(([code])=>({error:`Chromium exited with status ${code}`})),
-      delay(45000,{error:'Fixture did not return pixels'},{ref:false}),
-    ]);
-    assert.ifError(error);
-    assert.equal(result.encoding,'rgb24-le-plus-one');
-    const {shared,world,backing,transparent,quantized}=result.samples;
-    for (const sample of Object.values(result.samples)) assert(sample.alphaMatches);
-    assert.deepEqual(shared.ids, {first:[1,0,0,128],second:[2,0,0,128],outside:[0,0,0,0]});
-    const {legacyBackFront,reverseAtlasFront,legacyBackRear,reverseAtlasRear}=result.samples;
-    assert.deepEqual(reverseAtlasFront,legacyBackFront);
-    assert.deepEqual(reverseAtlasRear.paint.first,[36,137,210,255]);
-    assert.deepEqual(reverseAtlasRear.ids.first,[1,0,0,255]);
-    assert.deepEqual(reverseAtlasRear.paint.second,legacyBackRear.paint.second);
-    assert.deepEqual(reverseAtlasRear.ids.second,legacyBackRear.ids.second);
-    assert.notDeepEqual(reverseAtlasRear.paint.first,legacyBackRear.paint.first);
-    for(const axis of ['wide','tall']){
-      assert.notDeepEqual(result.samples[axis+'ReverseFiltered'].paint,result.samples[axis+'ReverseUnfiltered'].paint);
-      assert.deepEqual(result.samples[axis+'ReverseFiltered'].ids,result.samples[axis+'ReverseUnfiltered'].ids);
-    }
-    assert.equal(shared.normalVertices,4);
-    assert.equal(shared.auditVertices,6);
-    assert.deepEqual(world.ids, {first:[0,1,0,255],second:[1,0,1,255],outside:[0,0,0,0]});
-    assert.equal(world.normalVertices,4);
-    assert.equal(world.auditVertices,196611);
-    assert.deepEqual(backing.ids, {backWins:[1,0,0,255],frontWins:[3,0,0,255],outside:[0,0,0,0]});
-    assert.deepEqual(transparent.ids.discarded,[0,0,0,0]);
-    assert.deepEqual(quantized.ids.faint,[0,0,0,0]);
-  } finally {
-    chrome.kill();
-    server.close();
-    server.closeAllConnections();
-    await exited;
-    assert.equal(path.dirname(path.resolve(profile)), path.resolve(os.tmpdir()));
-    rmSync(profile, {recursive:true,force:true,maxRetries:5,retryDelay:100});
+  const {result} = await runWebGL(fixture);
+  assert.equal(result.encoding,'rgb24-le-plus-one');
+  const {shared,world,backing,transparent,quantized}=result.samples;
+  for (const sample of Object.values(result.samples)) assert(sample.alphaMatches);
+  assert.deepEqual(shared.ids, {first:[1,0,0,128],second:[2,0,0,128],outside:[0,0,0,0]});
+  const {legacyBackFront,reverseAtlasFront,legacyBackRear,reverseAtlasRear}=result.samples;
+  assert.deepEqual(reverseAtlasFront,legacyBackFront);
+  assert.deepEqual(reverseAtlasRear.paint.first,[36,137,210,255]);
+  assert.deepEqual(reverseAtlasRear.ids.first,[1,0,0,255]);
+  assert.deepEqual(reverseAtlasRear.paint.second,legacyBackRear.paint.second);
+  assert.deepEqual(reverseAtlasRear.ids.second,legacyBackRear.ids.second);
+  assert.notDeepEqual(reverseAtlasRear.paint.first,legacyBackRear.paint.first);
+  for(const axis of ['wide','tall']){
+    assert.notDeepEqual(result.samples[axis+'ReverseFiltered'].paint,result.samples[axis+'ReverseUnfiltered'].paint);
+    assert.deepEqual(result.samples[axis+'ReverseFiltered'].ids,result.samples[axis+'ReverseUnfiltered'].ids);
   }
+  assert.equal(shared.normalVertices,4);
+  assert.equal(shared.auditVertices,6);
+  assert.deepEqual(world.ids, {first:[0,1,0,255],second:[1,0,1,255],outside:[0,0,0,0]});
+  assert.equal(world.normalVertices,4);
+  assert.equal(world.auditVertices,196611);
+  assert.deepEqual(backing.ids, {backWins:[1,0,0,255],frontWins:[3,0,0,255],outside:[0,0,0,0]});
+  assert.deepEqual(transparent.ids.discarded,[0,0,0,0]);
+  assert.deepEqual(quantized.ids.faint,[0,0,0,0]);
 });

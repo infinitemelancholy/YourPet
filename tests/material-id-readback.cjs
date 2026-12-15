@@ -1,21 +1,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const {spawn} = require('node:child_process');
-const {once} = require('node:events');
-const {existsSync, mkdtempSync, readFileSync, rmSync} = require('node:fs');
-const {createServer} = require('node:http');
-const os = require('node:os');
-const path = require('node:path');
 const test = require('node:test');
-const {setTimeout: delay} = require('node:timers/promises');
-
-const browser = [process.env.PET_GL_BROWSER, ...[
-  process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA,
-].filter(Boolean).flatMap(root => [
-  path.join(root, 'Google/Chrome/Application/chrome.exe'),
-  path.join(root, 'Microsoft/Edge/Application/msedge.exe'),
-])].find(file => file && existsSync(file));
+const {browser, runWebGL} = require('./helpers/webgl.cjs');
 
 const fixture = String.raw`
 async function inspect() {
@@ -82,54 +69,22 @@ inspect().then(result=>report({result}),error=>report({error:error.stack}));
 test('the WebGL2 material audit uses provenance and preserves rendered coverage', {
   skip: !browser && 'Chrome or Edge is needed for the real WebGL test', timeout:60000,
 }, async () => {
-  const profile = mkdtempSync(path.join(os.tmpdir(), 'pet-face-id-'));
-  const source = path.resolve(__dirname, '../skills/yourpet/assets/runtime/model-renderer.js');
-  const html = `<!doctype html><link rel="icon" href="data:,"><script>${readFileSync(source,'utf8')}</script><script>${fixture}</script>`;
-  const server = createServer();
-  const payload = new Promise(resolve => server.on('request', async (request,response) => {
-    if (request.method==='POST') {
-      const chunks=[];
-      for await (const chunk of request) chunks.push(chunk);
-      response.end();
-      resolve(JSON.parse(Buffer.concat(chunks).toString()));
-    } else response.writeHead(200, {'Content-Type':'text/html'}).end(html);
-  }));
-  server.listen(0,'127.0.0.1');
-  await once(server,'listening');
-  const chrome = spawn(browser, [
-    '--headless=new', '--no-first-run', '--disable-http-cache', '--disable-background-networking',
-    `--user-data-dir=${profile}`, `http://127.0.0.1:${server.address().port}/`,
-  ], {stdio:'ignore', windowsHide:true});
-  const exited = once(chrome,'exit');
-  try {
-    const {result,error} = await Promise.race([
-      payload, exited.then(([code])=>({error:`Chromium exited with status ${code}`})),
-      delay(45000,{error:'Fixture did not return pixels'},{ref:false}),
-    ]);
-    assert.ifError(error);
-    const pairs=Object.entries(result);
-    for(const [key,sample] of pairs)assert(sample.coverageSame,key);
-    const flag=(sample)=>sample.code[2]>>5;
-    const back=(sample)=>Boolean(sample.code[2]&16);
-    assert.deepEqual(result.available.paint,[255,0,255,255]);
-    assert.deepEqual(result.unknown.paint,result.available.paint);
-    assert.equal(flag(result.available),3);
-    assert.equal(flag(result.unknown),2);
-    assert.equal(flag(result.legitimateLegacy),0);
-    assert.deepEqual(result.transparent.code,[0,0,0,0]);
-    assert(back(result.rearUnbound));
-    assert.equal(flag(result.rearUnbound),1);
-    assert.deepEqual(result.rearNew.paint,[20,180,100,255]);
-    assert(back(result.rearNew));
-    assert.equal(flag(result.rearNew),3);
-    assert.equal(flag(result.rearUnboundInNew),1);
-    assert.equal(flag(result.lining),4);
-  } finally {
-    chrome.kill();
-    server.close();
-    server.closeAllConnections();
-    await exited;
-    assert.equal(path.dirname(path.resolve(profile)), path.resolve(os.tmpdir()));
-    rmSync(profile, {recursive:true,force:true,maxRetries:15,retryDelay:200});
-  }
+  const {result} = await runWebGL(fixture, ['--disable-http-cache']);
+  const pairs=Object.entries(result);
+  for(const [key,sample] of pairs)assert(sample.coverageSame,key);
+  const flag=(sample)=>sample.code[2]>>5;
+  const back=(sample)=>Boolean(sample.code[2]&16);
+  assert.deepEqual(result.available.paint,[255,0,255,255]);
+  assert.deepEqual(result.unknown.paint,result.available.paint);
+  assert.equal(flag(result.available),3);
+  assert.equal(flag(result.unknown),2);
+  assert.equal(flag(result.legitimateLegacy),0);
+  assert.deepEqual(result.transparent.code,[0,0,0,0]);
+  assert(back(result.rearUnbound));
+  assert.equal(flag(result.rearUnbound),1);
+  assert.deepEqual(result.rearNew.paint,[20,180,100,255]);
+  assert(back(result.rearNew));
+  assert.equal(flag(result.rearNew),3);
+  assert.equal(flag(result.rearUnboundInNew),1);
+  assert.equal(flag(result.lining),4);
 });

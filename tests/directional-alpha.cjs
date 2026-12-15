@@ -1,21 +1,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const {spawn} = require('node:child_process');
-const {once} = require('node:events');
-const {existsSync, mkdtempSync, readFileSync, rmSync} = require('node:fs');
-const {createServer} = require('node:http');
-const os = require('node:os');
-const path = require('node:path');
 const test = require('node:test');
-const {setTimeout: delay} = require('node:timers/promises');
-
-const roots = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA].filter(Boolean);
-const browsers = [process.env.PET_GL_BROWSER, ...roots.flatMap(base => [
-  path.join(base, 'Google/Chrome/Application/chrome.exe'),
-  path.join(base, 'Microsoft/Edge/Application/msedge.exe'),
-])];
-const browser = browsers.find(file => file && existsSync(file));
+const {browser, runWebGL} = require('./helpers/webgl.cjs');
 
 const fixture = String.raw`
 async function inspectDirectionalPaint() {
@@ -109,46 +96,14 @@ inspectDirectionalPaint().then(result=>report({result}), error=>report({error:er
 test('directional color filters premultiplied paint and preserves auxiliary bytes', {
   skip: !browser && 'Chrome or Edge is needed for the real WebGL test', timeout: 60000,
 }, async () => {
-  const directory = mkdtempSync(path.join(os.tmpdir(), 'pet-directional-alpha-'));
-  const source = path.resolve(__dirname, '../skills/yourpet/assets/runtime/model-renderer.js');
-  const html = `<!doctype html><link rel="icon" href="data:,"><body><script>${readFileSync(source,'utf8')}</script><script>${fixture}</script>`;
-  const server = createServer();
-  const payload = new Promise(resolve => server.on('request', async (request,response) => {
-    if (request.method==='POST') {
-      const chunks=[];
-      for await (const chunk of request) chunks.push(chunk);
-      response.end();
-      resolve(JSON.parse(Buffer.concat(chunks).toString()));
-    } else response.writeHead(200, {'Content-Type':'text/html'}).end(html);
-  }));
-  server.listen(0,'127.0.0.1');
-  await once(server,'listening');
-  const chrome = spawn(browser, [
-    '--headless=new', '--no-first-run', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
-    `--user-data-dir=${directory}`, `http://127.0.0.1:${server.address().port}/`,
-  ], {stdio:'ignore', windowsHide:true});
-  const exited = once(chrome,'exit');
-  try {
-    const {result,error} = await Promise.race([
-      payload, exited.then(([code])=>({error:`Chromium exited with status ${code}`})),
-      delay(45000,{error:'Fixture did not return pixels'},{ref:false}),
-    ]);
-    assert.ifError(error);
-    const expected = {
-      registered:[63,79,95,165], inBetween:[75,91,107,165], blink:[40,180,120,165],
-      gaze:[220,40,220,165], raised:[71,108,129,165], occluded:[0,0,0,0], restored:[63,79,95,165],
-      silhouette0:[40,120,200,255], silhouette63:[40,120,200,36], silhouette72:[40,120,200,8],
-      silhouette81:[0,0,0,0], silhouette180:[0,0,0,0],
-    };
-    for (const [name, rgba] of Object.entries(expected)) {
-      assert(result[name].every((value, i) => Math.abs(value - rgba[i]) <= 2), `${name}: ${result[name]} expected ${rgba}`);
-    }
-  } finally {
-    chrome.kill();
-    server.close();
-    server.closeAllConnections();
-    await exited;
-    assert.equal(path.dirname(path.resolve(directory)), path.resolve(os.tmpdir()));
-    rmSync(directory, {recursive:true,force:true,maxRetries:5,retryDelay:100});
+  const {result} = await runWebGL(fixture);
+  const expected = {
+    registered:[63,79,95,165], inBetween:[75,91,107,165], blink:[40,180,120,165],
+    gaze:[220,40,220,165], raised:[71,108,129,165], occluded:[0,0,0,0], restored:[63,79,95,165],
+    silhouette0:[40,120,200,255], silhouette63:[40,120,200,36], silhouette72:[40,120,200,8],
+    silhouette81:[0,0,0,0], silhouette180:[0,0,0,0],
+  };
+  for (const [name, rgba] of Object.entries(expected)) {
+    assert(result[name].every((value, i) => Math.abs(value - rgba[i]) <= 2), `${name}: ${result[name]} expected ${rgba}`);
   }
 });

@@ -1,18 +1,8 @@
 'use strict';
 
-const {spawn} = require('node:child_process');
-const {once} = require('node:events');
-const {existsSync, mkdtempSync, readFileSync, rmSync} = require('node:fs');
-const {createServer} = require('node:http');
-const path = require('node:path');
-const os = require('node:os');
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const {setTimeout: delay} = require('node:timers/promises');
-
-const executable = [process.env.PET_GL_BROWSER, ...[process.env.ProgramFiles,process.env['ProgramFiles(x86)'],process.env.LOCALAPPDATA]
-  .filter(Boolean).flatMap(root=>['Google/Chrome/Application/chrome.exe','Microsoft/Edge/Application/msedge.exe']
-    .map(file=>path.join(root,file)))].find(file=>file&&existsSync(file));
+const {browser, runWebGL} = require('./helpers/webgl.cjs');
 
 const fixture = String.raw`
 async function verify() {
@@ -204,103 +194,81 @@ async function verifyRegisteredSurfaceAlpha() {
 `;
 
 test('WebGL transparency and registered surface alpha',
-  {skip: !executable && 'Chrome or Edge is required',timeout:60000},async t=>{
-  const script=path.resolve(__dirname,'../skills/yourpet/assets/runtime/model-renderer.js');
-  const html='<!doctype html><link rel="icon" href="data:,"><script>'+readFileSync(script,'utf8')+'</script><script>'+fixture+'</script>';
-  const profile=mkdtempSync(path.join(os.tmpdir(),'pet-transparent-audit-'));
-  const server=createServer();
-  const message=new Promise(resolve=>server.on('request',async(request,response)=>{
-    if(request.method==='POST'){
-      const buffers=[];for await(const chunk of request)buffers.push(chunk);
-      response.end();resolve(JSON.parse(Buffer.concat(buffers).toString()));
-    }else response.writeHead(200,{'Content-Type':'text/html'}).end(html);
-  }));
-  server.listen(0,'127.0.0.1');await once(server,'listening');
-  const browser=spawn(executable,['--headless=new','--no-first-run','--disable-background-networking',
-    '--use-angle=swiftshader','--enable-unsafe-swiftshader',`--user-data-dir=${profile}`,
-    `http://127.0.0.1:${server.address().port}/`],{stdio:'ignore',windowsHide:true});
-  const exited=once(browser,'exit');
-  try {
-    const {data,error}=await Promise.race([message,exited.then(([code])=>({error:`Browser exited ${code}`})),
-      delay(45000,{error:'No WebGL coverage result'},{ref:false})]);
-    assert.ifError(error);
-    await t.test('The witness separates source transparency, projected holes, covered fragments, and gaps',()=>{
-      assert.equal(data.diagnostics.length,2);
-      for(const {hole,gap,covered,authored} of data.diagnostics){
-        assert.deepEqual(hole[0],[0,0,0,0]);
-        assert.deepEqual(hole[1],[9,0,0,164]);
-        assert.equal(hole[2][3],164);
-        assert.notEqual(hole[2].slice(0,3).join(),hole[1].slice(0,3).join());
-        assert.deepEqual(gap,Array.from({length:3},()=>[0,0,0,0]));
-        assert.deepEqual(covered[0],[229,166,40,255]);
-        assert.equal(covered[1][3],164);
-        assert.deepEqual(authored[0],[0,0,0,0]);
-        assert.equal(authored[1][3],21);
+  {skip: !browser && 'Chrome or Edge is required',timeout:60000},async t=>{
+  const {data} = await runWebGL(fixture);
+  await t.test('The witness separates source transparency, projected holes, covered fragments, and gaps',()=>{
+    assert.equal(data.diagnostics.length,2);
+    for(const {hole,gap,covered,authored} of data.diagnostics){
+      assert.deepEqual(hole[0],[0,0,0,0]);
+      assert.deepEqual(hole[1],[9,0,0,164]);
+      assert.equal(hole[2][3],164);
+      assert.notEqual(hole[2].slice(0,3).join(),hole[1].slice(0,3).join());
+      assert.deepEqual(gap,Array.from({length:3},()=>[0,0,0,0]));
+      assert.deepEqual(covered[0],[229,166,40,255]);
+      assert.equal(covered[1][3],164);
+      assert.deepEqual(authored[0],[0,0,0,0]);
+      assert.equal(authored[1][3],21);
+    }
+  });
+  await t.test('Only skinned, registered, opaque surfaces recover coverage',()=>{
+    const {projected,registered}=data.registered;
+    const transparent=[0,0,0,0];
+    for(const result of [projected,registered]){
+      for(const pose of Object.values(result)){
+        assert.equal(pose.alphaMatches,true);
+        assert.equal(pose.rejectionMatches,true);
       }
-    });
-    await t.test('Only skinned, registered, opaque surfaces recover coverage',()=>{
-      const {projected,registered}=data.registered;
-      const transparent=[0,0,0,0];
-      for(const result of [projected,registered]){
-        for(const pose of Object.values(result)){
-          assert.equal(pose.alphaMatches,true);
-          assert.equal(pose.rejectionMatches,true);
-        }
-        for(const pose of ['rest','rigid','belowHalfTexel','diagonalInsideFootprint','depthOnly']){
-          const [paint,id,witness,depth]=result[pose].repair;
-          assert.deepEqual(paint,transparent);
-          assert.deepEqual(id,transparent);
-          assert.deepEqual(witness,[1,0,0,164]);
-          assert.equal(depth[3],164);
-        }
-      }
-      assert.deepEqual(registered.aboveHalfTexel.repair,[[42,129,160,255],[1,0,0,255],transparent,transparent]);
-      assert.deepEqual(projected.aboveHalfTexel.repair.slice(0,3),[transparent,transparent,[1,0,0,164]]);
-      assert.equal(projected.aboveHalfTexel.repair[3][3],164);
-      assert.deepEqual(registered.aboveHalfTexel.projectedCoverage,projected.aboveHalfTexel.projectedCoverage);
-      assert.equal(registered.aboveHalfTexel.projectedCoverage[0][3],96);
-
-      const [paint,id,witness,depth]=registered.skinned.repair;
-      assert.deepEqual(projected.skinned.repair.slice(0,3),[transparent,transparent,[1,0,0,164]]);
-      assert.equal(projected.skinned.repair[3][3],164);
-      assert.deepEqual(paint,[42,129,160,255]);
-      assert.deepEqual(id,[1,0,0,255]);
-      assert.deepEqual(witness,transparent);
-      assert.deepEqual(depth,transparent);
-
-      const rejectedCases={strapOpening:20,missingLace:132,explicitCutout:166,weakMaterial:164};
-      for(const [point,evidence] of Object.entries(rejectedCases)){
-        assert.deepEqual(registered.skinned[point],projected.skinned[point]);
-        const [paint,id,witness,depth]=registered.skinned[point];
+      for(const pose of ['rest','rigid','belowHalfTexel','diagonalInsideFootprint','depthOnly']){
+        const [paint,id,witness,depth]=result[pose].repair;
         assert.deepEqual(paint,transparent);
         assert.deepEqual(id,transparent);
-        assert.equal(witness[3],evidence);
-        assert.equal(depth[3],evidence);
+        assert.deepEqual(witness,[1,0,0,164]);
+        assert.equal(depth[3],164);
       }
-      for(const [point,alpha] of Object.entries({legGap:0,lace:96,opaqueBoot:255})){
-        assert.deepEqual(registered.skinned[point],projected.skinned[point]);
-        const [paint,id,witness,depth]=registered.skinned[point];
-        assert.equal(paint[3],alpha);
-        assert.equal(id[3],alpha);
-        assert.deepEqual(witness,transparent);
-        assert.deepEqual(depth,transparent);
-      }
-    });
-    await t.test('A moving registered matte repairs only isolated same-owner coverage',()=>{
-      const {projected,registered}=data.registered;
-      const transparent=[0,0,0,0];
-      assert.equal(data.registered.recreated,true);
-      assert.deepEqual(data.registered.limits,[true,true]);
-      assert.deepEqual(registered.stationaryHole.small,projected.stationaryHole.small);
-      assert.deepEqual(registered.stationaryHole.small.slice(0,3),[transparent,transparent,[2,0,0,164]]);
-      assert.deepEqual(registered.movingHole.small.slice(0,3),[[42,129,160,255],[2,0,0,255],[2,0,0,164]]);
-      for(const key of ['authored','exterior','larger','legGap']){
-        assert.deepEqual(registered.movingHole[key],projected.movingHole[key]);
-        assert.equal(registered.movingHole[key][0][3],0);
-      }
-    });
-  } finally {
-    browser.kill();server.close();server.closeAllConnections();await exited;
-    rmSync(profile,{recursive:true,force:true,maxRetries:15,retryDelay:200});
-  }
+    }
+    assert.deepEqual(registered.aboveHalfTexel.repair,[[42,129,160,255],[1,0,0,255],transparent,transparent]);
+    assert.deepEqual(projected.aboveHalfTexel.repair.slice(0,3),[transparent,transparent,[1,0,0,164]]);
+    assert.equal(projected.aboveHalfTexel.repair[3][3],164);
+    assert.deepEqual(registered.aboveHalfTexel.projectedCoverage,projected.aboveHalfTexel.projectedCoverage);
+    assert.equal(registered.aboveHalfTexel.projectedCoverage[0][3],96);
+
+    const [paint,id,witness,depth]=registered.skinned.repair;
+    assert.deepEqual(projected.skinned.repair.slice(0,3),[transparent,transparent,[1,0,0,164]]);
+    assert.equal(projected.skinned.repair[3][3],164);
+    assert.deepEqual(paint,[42,129,160,255]);
+    assert.deepEqual(id,[1,0,0,255]);
+    assert.deepEqual(witness,transparent);
+    assert.deepEqual(depth,transparent);
+
+    const rejectedCases={strapOpening:20,missingLace:132,explicitCutout:166,weakMaterial:164};
+    for(const [point,evidence] of Object.entries(rejectedCases)){
+      assert.deepEqual(registered.skinned[point],projected.skinned[point]);
+      const [paint,id,witness,depth]=registered.skinned[point];
+      assert.deepEqual(paint,transparent);
+      assert.deepEqual(id,transparent);
+      assert.equal(witness[3],evidence);
+      assert.equal(depth[3],evidence);
+    }
+    for(const [point,alpha] of Object.entries({legGap:0,lace:96,opaqueBoot:255})){
+      assert.deepEqual(registered.skinned[point],projected.skinned[point]);
+      const [paint,id,witness,depth]=registered.skinned[point];
+      assert.equal(paint[3],alpha);
+      assert.equal(id[3],alpha);
+      assert.deepEqual(witness,transparent);
+      assert.deepEqual(depth,transparent);
+    }
+  });
+  await t.test('A moving registered matte repairs only isolated same-owner coverage',()=>{
+    const {projected,registered}=data.registered;
+    const transparent=[0,0,0,0];
+    assert.equal(data.registered.recreated,true);
+    assert.deepEqual(data.registered.limits,[true,true]);
+    assert.deepEqual(registered.stationaryHole.small,projected.stationaryHole.small);
+    assert.deepEqual(registered.stationaryHole.small.slice(0,3),[transparent,transparent,[2,0,0,164]]);
+    assert.deepEqual(registered.movingHole.small.slice(0,3),[[42,129,160,255],[2,0,0,255],[2,0,0,164]]);
+    for(const key of ['authored','exterior','larger','legGap']){
+      assert.deepEqual(registered.movingHole[key],projected.movingHole[key]);
+      assert.equal(registered.movingHole[key][0][3],0);
+    }
+  });
 });

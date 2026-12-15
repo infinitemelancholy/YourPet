@@ -1,21 +1,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const {spawn} = require('node:child_process');
-const {once} = require('node:events');
-const {existsSync, mkdtempSync, readFileSync, rmSync} = require('node:fs');
-const {createServer} = require('node:http');
-const os = require('node:os');
-const path = require('node:path');
 const test = require('node:test');
-const {setTimeout: delay} = require('node:timers/promises');
-
-const browser = [process.env.PET_GL_BROWSER, ...[
-  process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA,
-].filter(Boolean).flatMap(root => [
-  path.join(root, 'Google/Chrome/Application/chrome.exe'),
-  path.join(root, 'Microsoft/Edge/Application/msedge.exe'),
-])].find(file => file && existsSync(file));
+const {browser, runWebGL} = require('./helpers/webgl.cjs');
 
 const fixture = String.raw`
 async function inspectContactDepth() {
@@ -159,75 +146,43 @@ inspectContactDepth().then(data=>report({data}),error=>report({error:error.stack
 test('WebGL front contact respects registered surface depth without replacing the ordinary path', {
   skip: !browser && 'Chrome or Edge is required', timeout: 60000,
 }, async t => {
-  const profile = mkdtempSync(path.join(os.tmpdir(), 'pet-contact-depth-'));
-  const source = path.resolve(__dirname, '../skills/yourpet/assets/runtime/model-renderer.js');
-  const html = `<!doctype html><link rel="icon" href="data:,"><script>${readFileSync(source,'utf8')}</script><script>${fixture}</script>`;
-  const server = createServer();
-  const payload = new Promise(resolve=>server.on('request',async(request,response)=>{
-    if (request.method === 'POST') {
-      const chunks=[];
-      for await (const chunk of request) chunks.push(chunk);
-      response.end();
-      resolve(JSON.parse(Buffer.concat(chunks).toString()));
-    } else response.writeHead(200,{'Content-Type':'text/html'}).end(html);
-  }));
-  server.listen(0,'127.0.0.1');
-  await once(server,'listening');
-  const chrome = spawn(browser,[
-    '--headless=new','--no-first-run','--use-angle=swiftshader','--enable-unsafe-swiftshader',
-    `--user-data-dir=${profile}`,`http://127.0.0.1:${server.address().port}/`,
-  ],{stdio:'ignore',windowsHide:true});
-  const exited = once(chrome,'exit');
-  try {
-    const {data,error} = await Promise.race([
-      payload, exited.then(([code])=>({error:`Chromium exited with status ${code}`})),
-      delay(45000,{error:'Contact fixture did not yield a WebGL result'},{ref:false}),
-    ]);
-    assert.ifError(error);
-    const {legacy,registered,ordinary} = data;
-    const hair=[60,155,230,255], left=[230,90,51,255], right=[220,160,49,255];
-    const sleeve=[71,218,180,255], transparent=[0,0,0,0], reverse=[137,81,204,255];
-    await t.test('both forced hands can win on one side and lose on the other',()=>{
-      assert.deepEqual([legacy.leftBehind.left,legacy.leftBehind.right],[left,right]);
-      assert.deepEqual([legacy.rightBehind.left,legacy.rightBehind.right],[left,right]);
-      assert.deepEqual([registered.leftBehind.left,registered.leftBehind.right],[hair,right]);
-      assert.deepEqual([registered.rightBehind.left,registered.rightBehind.right],[left,hair]);
-      assert.deepEqual([registered.leftBehind.leftSleeve,registered.leftBehind.rightSleeve],[hair,sleeve]);
-      assert.deepEqual([registered.rightBehind.leftSleeve,registered.rightBehind.rightSleeve],[sleeve,hair]);
-    });
-    await t.test('hidden faces, the reverse side, and genuine alpha do not become foreground evidence',()=>{
-      assert.deepEqual(registered.hidden.left,left);
-      assert.deepEqual(registered.rightBehind.reverse,right);
-      assert.deepEqual(ordinary.rightBehind.reverse,reverse);
-      assert.deepEqual(registered.leftBehind.opening,left);
-      assert.deepEqual(registered.leftBehind.gap,transparent);
-      assert.deepEqual(registered.leftBehind.body,sleeve);
-    });
-    await t.test('front of the same folded sleeve protects its forced color',()=>{
-      assert.deepEqual(legacy.leftBehind.foldedSleeve,sleeve);
-      assert.deepEqual(registered.physical.foldedSleeve,reverse);
-      assert.deepEqual(registered.leftBehind.foldedSleeve,sleeve);
-    });
-    await t.test('a nearer sleeve at a pixel corner blocks isolated hair without blocking adjacent hair',()=>{
-      assert.deepEqual(legacy.leftBehind.sleeveEdge,sleeve);
-      assert.deepEqual(registered.physical.sleeveEdge,hair);
-      assert.deepEqual(registered.leftBehind.sleeveEdge,sleeve);
-      assert.deepEqual(registered.leftBehind.besideSleeveEdge,hair);
-    });
-    await t.test('ordinary and oblique rendering, context restoration, and buffers stay valid',()=>{
-      assert.deepEqual(registered.physical,legacy.physical);
-      assert.deepEqual(registered.physical,ordinary.physical);
-      assert.equal(data.sideMatches,true);
-      assert.equal(data.lostSkipsDrawing,true);
-      assert.equal(data.restored,true);
-      for (const draw of [legacy,registered,ordinary]) assert.equal(draw.released,true);
-    });
-  } finally {
-    chrome.kill();
-    server.close();
-    server.closeAllConnections();
-    await exited;
-    assert.equal(path.dirname(path.resolve(profile)),path.resolve(os.tmpdir()));
-    rmSync(profile,{recursive:true,force:true,maxRetries:5,retryDelay:100});
-  }
+  const {data} = await runWebGL(fixture);
+  const {legacy,registered,ordinary} = data;
+  const hair=[60,155,230,255], left=[230,90,51,255], right=[220,160,49,255];
+  const sleeve=[71,218,180,255], transparent=[0,0,0,0], reverse=[137,81,204,255];
+  await t.test('both forced hands can win on one side and lose on the other',()=>{
+    assert.deepEqual([legacy.leftBehind.left,legacy.leftBehind.right],[left,right]);
+    assert.deepEqual([legacy.rightBehind.left,legacy.rightBehind.right],[left,right]);
+    assert.deepEqual([registered.leftBehind.left,registered.leftBehind.right],[hair,right]);
+    assert.deepEqual([registered.rightBehind.left,registered.rightBehind.right],[left,hair]);
+    assert.deepEqual([registered.leftBehind.leftSleeve,registered.leftBehind.rightSleeve],[hair,sleeve]);
+    assert.deepEqual([registered.rightBehind.leftSleeve,registered.rightBehind.rightSleeve],[sleeve,hair]);
+  });
+  await t.test('hidden faces, the reverse side, and genuine alpha do not become foreground evidence',()=>{
+    assert.deepEqual(registered.hidden.left,left);
+    assert.deepEqual(registered.rightBehind.reverse,right);
+    assert.deepEqual(ordinary.rightBehind.reverse,reverse);
+    assert.deepEqual(registered.leftBehind.opening,left);
+    assert.deepEqual(registered.leftBehind.gap,transparent);
+    assert.deepEqual(registered.leftBehind.body,sleeve);
+  });
+  await t.test('front of the same folded sleeve protects its forced color',()=>{
+    assert.deepEqual(legacy.leftBehind.foldedSleeve,sleeve);
+    assert.deepEqual(registered.physical.foldedSleeve,reverse);
+    assert.deepEqual(registered.leftBehind.foldedSleeve,sleeve);
+  });
+  await t.test('a nearer sleeve at a pixel corner blocks isolated hair without blocking adjacent hair',()=>{
+    assert.deepEqual(legacy.leftBehind.sleeveEdge,sleeve);
+    assert.deepEqual(registered.physical.sleeveEdge,hair);
+    assert.deepEqual(registered.leftBehind.sleeveEdge,sleeve);
+    assert.deepEqual(registered.leftBehind.besideSleeveEdge,hair);
+  });
+  await t.test('ordinary and oblique rendering, context restoration, and buffers stay valid',()=>{
+    assert.deepEqual(registered.physical,legacy.physical);
+    assert.deepEqual(registered.physical,ordinary.physical);
+    assert.equal(data.sideMatches,true);
+    assert.equal(data.lostSkipsDrawing,true);
+    assert.equal(data.restored,true);
+    for (const draw of [legacy,registered,ordinary]) assert.equal(draw.released,true);
+  });
 });
