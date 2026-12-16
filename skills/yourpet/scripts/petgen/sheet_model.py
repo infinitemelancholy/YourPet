@@ -465,6 +465,31 @@ def _crown_uv(region, atlas, part):
         region['face_material'][outer] = 2
 
 
+def _rim_paint(texture):
+    """Extend interior paint across the outline before wrapping a solid."""
+    import cv2
+    from scipy.ndimage import distance_transform_edt, maximum_filter
+
+    mask = texture[:, :, 3] >= 160
+    distance = distance_transform_edt(np.pad(mask, 1))[1:-1, 1:-1]
+    # The inner edge of an ink stroke follows the silhouette. Find the
+    # strongest colour transition shared by pixels at the same depth.
+    # Skip the alpha boundary and stop before unrelated interior details.
+    gradient = cv2.morphologyEx(texture[:, :, :3], cv2.MORPH_GRADIENT,
+                                np.ones((3, 3), np.uint8)).max(axis=2)
+    band = (distance >= 2.) & (distance <= max(5, .065*min(mask.shape)))
+    depth = np.rint(distance[band]).astype(int)
+    energy = np.bincount(depth, weights=gradient[band], minlength=1) / np.maximum(
+        1, np.bincount(depth, minlength=1))
+    margin = int(energy.argmax()) + 2
+    # A narrow tip keeps its own centre colour even when it is thinner
+    # than the stroke on the main body.
+    local = maximum_filter(distance, 2*margin+1)
+    core = mask & (distance >= np.minimum(margin, local))
+    near = distance_transform_edt(~core, return_distances=False, return_indices=True)
+    return texture[tuple(near)], distance
+
+
 def _shade_rim(region, tile, part, height):
     """Sample the two sides of a cutout independently, using the paint just inside its outline."""
     from scipy.ndimage import gaussian_filter1d, median_filter
@@ -479,7 +504,7 @@ def _shade_rim(region, tile, part, height):
     fractions = np.linspace(.045, .17, 13)
     index = np.rint((count[rows, None]-1)*np.r_[fractions, 1-fractions]).astype(int)
     x = ranked[start[rows, None]+index]
-    rgb = tile[rows[:, None], x, :3].reshape(len(rows), 2, -1, 3)
+    rgb = region['front_rgba'][rows[:, None], x, :3].reshape(len(rows), 2, -1, 3)
     colour = np.median(rgb, axis=2)
     colour = median_filter(colour, (max(3, (h//33) | 1), 1, 1))
     colour = gaussian_filter1d(colour, .008*h, axis=0)
@@ -673,22 +698,8 @@ def volume(atlas, part, height, rest=None, relief=None, side_atlas=None, feature
             # Bake the rear on the same contour as the front. Interpolating
             # rear UVs across two different tufts can run through background
             # or turn a few outline pixels into a stripe along the seam.
-            def rim_paint(texture):
-                from scipy.ndimage import maximum_filter
-                mask = texture[:, :, 3] >= 160
-                distance = distance_transform_edt(np.pad(mask, 1))[1:-1, 1:-1]
-                margin = np.clip(min(mask.shape)*.026, 2., 7.)
-                # The mesh already cuts the silhouette. Extend paint through
-                # gaps in the *other* view so triangles cannot sample air.
-                # A narrow tip keeps its own centre colour, even when it is
-                # thinner than the usual inset on the main body.
-                local = maximum_filter(distance, 2*int(np.ceil(margin))+1)
-                core = mask & (distance >= np.minimum(margin, .8*local))
-                near = distance_transform_edt(~core, return_distances=False, return_indices=True)
-                return texture[tuple(near)], distance
-
-            front, dist = rim_paint(tile)
-            back, _ = rim_paint(rear)
+            front, dist = _rim_paint(tile)
+            back, _ = _rim_paint(rear)
             h, w = tile.shape[:2]
             v = (np.arange(h)+.5)/h
             a, b, _ = edges(tile, v)
@@ -746,7 +757,12 @@ def volume(atlas, part, height, rest=None, relief=None, side_atlas=None, feature
                 region['face_material'][region['face_material'] == 2] = 1
             region['back_uv'] = np.column_stack((around, v))
             region['back_rgba'] = outer
-    elif lateral is None and (part['id'].endswith(('Arm', 'Leg')) or part['id'] == 'hair'):
+    elif lateral is None and part['id'].endswith(('Arm', 'Leg')):
+        paint, _ = _rim_paint(tile)
+        region['front_rgba'] = region['back_rgba'] = paint
+        _shade_rim(region, tile, part, height)
+        return region
+    elif lateral is None and part['id'] == 'hair':
         _shade_rim(region, tile, part, height)
     if part['id'] == 'head' and outer is None:
         # Above the crown, the rear painting can depict a different
