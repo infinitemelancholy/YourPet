@@ -18,7 +18,10 @@ def _head_fit(standing, chin, source=None):
             source = 'template'
         else:
             source = 'reference' if round(measured, 3) == chin else 'stylized'
-    return dict(measured=measured, applied=chin, source=source)
+    info = dict(measured=measured, applied=chin, source=source)
+    if standing:
+        info['supportSides'] = standing['supportSides']
+    return info
 
 
 def _foreground_track(frames):
@@ -412,9 +415,10 @@ def render(root, observations, context, actor, mapping, identity=None, rig=None)
             sections = None
             if not identity and 'side' in context['views']:
                 from .sheet_proportions import view_sections
-                sections = view_sections(context['views'], proportions[0] if proportions else .34, colours=colours)
+                sections = view_sections(context['views'], proportions[0] if proportions else .34,
+                                         colours=colours, source_chin=standing and standing['original'])
                 if sections and 'hairTip' in sections:
-                    proportions[2] = max(proportions[2], sections['hairTip'])
+                    proportions[2] = sections['hairTip']
                 context['viewFit'] = 'measured' if sections else 'artwork'
             parts = sheet_model.register(context['sheet'], recipe, layout=layout, profiles=context['profiles'], standing=standing,
                                          outer=context['views'].get('outer'), region=context.get('outerRegion'),

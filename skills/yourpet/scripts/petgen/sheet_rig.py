@@ -33,8 +33,9 @@ def humanoid_skeleton(chin, standing=None):
         points = standing['points']
         scale = body/(1.-standing['original'])
 
-        def level(name):
-            return 1000.-scale*(1.-.5*(points['left_'+name][1]+points['right_'+name][1]))
+        def level(name, sides=('left', 'right')):
+            y = sum(points[side+'_'+name][1] for side in sides)/len(sides)
+            return 1000.-scale*(1.-y)
 
         def span(name):
             return .5*scale*abs(points['left_'+name][0]-points['right_'+name][0])
@@ -42,11 +43,12 @@ def humanoid_skeleton(chin, standing=None):
         # Work in chin-to-sole units so stylizing the head does not shorten
         # just the shins. A lifted foot or bent arm must not enter the pose.
         hip = np.clip(level('hip'), jaw+.32*body, jaw+.46*body)
-        ankle = np.clip(level('ankle'), 1000.-.15*body, 1000.-.075*body)
+        support = standing.get('supportSides', ('left', 'right'))
+        ankle = np.clip(level('ankle', support), 1000.-.15*body, 1000.-.075*body)
         leg_x = np.clip(span('hip'), .05*body, .081*body)
         knee = .5*(hip+ankle)
-        if {'left_knee','right_knee'} <= points.keys():
-            knee = np.clip(level('knee'), hip+.42*(ankle-hip), hip+.58*(ankle-hip))
+        if all(side+'_knee' in points for side in support):
+            knee = np.clip(level('knee', support), hip+.42*(ankle-hip), hip+.58*(ankle-hip))
         if {'left_shoulder','right_shoulder'} <= points.keys():
             shoulder = np.clip(level('shoulder'), jaw+.025*body, jaw+.064*body)
             arm_x = np.clip(span('shoulder'), .098*body, .16*body)

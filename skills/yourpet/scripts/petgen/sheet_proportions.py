@@ -51,11 +51,16 @@ def _figure(reference, garment, *, paired=False, allow_photo=False):
         background = np.median(border, axis=0)
         error = np.max(abs(border-background), axis=1)
         noise = np.percentile(error, 87)
+        # A textured backdrop can be close in colour to a long dress.
+        # Thresholding against its median would attach large patches of
+        # scenery to the body and move both the crown and the floor.
+        if (allow_photo or noise > 48) and (error <= 8).mean() < .60:
+            return (rgb, None) if allow_photo else None
         if noise > 48:
             # A tight crop can touch both the top and the bottom. Keep a
             # flat background if it occupies most of the border and corners.
             corners = rgb[[0, -1]][:, [0, -1]]
-            if (error <= 8).mean() < .60 or np.max(abs(corners-background)) > 8:
+            if np.max(abs(corners-background)) > 8:
                 return (rgb, None) if allow_photo else None
             noise = 0
         mask = np.max(abs(rgb-background), axis=2) > max(25, noise)
@@ -184,21 +189,38 @@ def _compact(solid, pieces):
 
 
 def _standing(pose):
-    if not {'face_8', 'left_hip', 'right_hip', 'left_ankle', 'right_ankle'} <= pose.keys():
+    if not {'face_8', 'left_hip', 'right_hip'} <= pose.keys():
         return None
     source_chin = pose['face_8'][1]
     hip = .5*(pose['left_hip'][1]+pose['right_hip'][1])
-    ankles = pose['left_ankle'][1], pose['right_ankle'][1]
-    if not (.07 < source_chin < .47 and source_chin+.15 < hip < .73
-            and hip < min(ankles) and .78 < max(ankles) < 1.04):
+    if not (.07 < source_chin < .47 and source_chin+.15 < hip < .73):
         return None
-    if any(side+'_knee' in pose and pose[side+'_knee'][1] >= pose[side+'_ankle'][1]
-           for side in ('left', 'right')):
+    # A raised foot can sit above its knee. Measure the neutral legs
+    # from the side that reaches the floor, while retaining both hips.
+    support = {}
+    for side in ('left', 'right'):
+        if side+'_ankle' not in pose:
+            continue
+        ankle = pose[side+'_ankle'][1]
+        knee = pose.get(side+'_knee')
+        if .78 < ankle < 1.04 and (knee is None or hip < knee[1] < ankle):
+            support[side] = ankle
+    if not support:
         return None
+    if len(support) == 1 or abs(support['left']-support['right']) > .15*(1.-hip):
+        side = max(support, key=support.get)
+        ankle = support[side]
+        knee = pose.get(side+'_knee')
+        toes = [pose[side+k][1] for k in ('_heel','_big_toe','_small_toe') if side+k in pose]
+        if (knee is None or not .25 < (knee[1]-hip)/(ankle-hip) < .75
+                or not toes or max(toes) < max(.87, ankle)):
+            return None
+        support = {side: ankle}
     # Keep the measured head on figures up to four heads tall. Transition
     # continuously to chibi proportions for a six-head or taller subject.
     chin = max(source_chin, np.interp(source_chin, [1/6, 1/4], [.30, .25]))
-    return dict(points=pose, chin=chin, hip=hip, ankles=ankles, original=source_chin)
+    return dict(points=pose, chin=chin, hip=hip, ankles=tuple(support.values()),
+                supportSides=tuple(support), original=source_chin)
 
 
 def _inset_bounds(points, height):
@@ -235,13 +257,32 @@ def standing_reference(reference, garment=None):
     # A detector box around a boot or the lower half of a cutout would
     # discard the face. Use the entire isolated figure in that case.
     panel = solid is None or solid.mean() > .85
-    people = DWPoseOpenCV().infer(query, allow_full_frame_inference=True,
-                                  min_box_height=(.40 if panel else .60)*h)['observations']
+    estimator = DWPoseOpenCV()
+    people = estimator.infer(query, allow_full_frame_inference=True,
+                             min_box_height=(.40 if panel else .60)*h)['observations']
     if len(people) != 1:
         return (None if panel else figure), None
     person = people[0]
-    points = {p['name']: np.array([p['x']-pad, p['y']-pad])
-              for p in person['joints'] if p['score'] >= .30}
+
+    def landmarks(joints, flipped=False):
+        mirror = {'left': 'right', 'right': 'left'}
+        points = {}
+        for joint in joints:
+            if joint['score'] < .30:
+                continue
+            name = joint['name']
+            px = joint['x']
+            if flipped:
+                # Only the middle of the chin is invariant on the face.
+                if name.startswith('face_') and name != 'face_8':
+                    continue
+                side, sep, label = name.partition('_')
+                name = mirror.get(side, side) + sep + label
+                px = query.shape[1]-1-px
+            points[name] = np.array([px-pad, joint['y']-pad])
+        return points
+
+    points = landmarks(person['joints'])
     x = y = 0
     if panel:
         if person['inferenceKind'] == 'detected-person':
@@ -257,10 +298,20 @@ def standing_reference(reference, garment=None):
     pose = {name: (p-[x, y])/height for name, p in points.items()}
     standing = _standing(pose)
     if not panel:
+        # A tight detection can stop at a raised knee. For an isolated
+        # figure, try the entire silhouette once in each orientation.
+        # Keep one coherent pose, including the anatomical support side.
+        for flipped in (False, True):
+            if standing:
+                break
+            if not flipped and person['inferenceKind'] == 'full-frame-inferred':
+                continue
+            joints, = estimator.landmarks(cv2.flip(query, 1) if flipped else query, [])
+            standing = _standing({name: p/height for name, p in landmarks(joints, flipped).items()})
         return figure, standing
-    if standing is None or abs(standing['ankles'][0]-standing['ankles'][1]) > .16:
+    if standing is None:
         return None, None
-    # Segment at a fixed scale after finding both feet. Keep background
+    # Segment at a fixed scale after locating the stance. Keep background
     # colours out of the hem and hair measurements.
     scale = min(1., 480/height)
     sample = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
@@ -281,10 +332,11 @@ def standing_reference(reference, garment=None):
     return (image, solid), standing
 
 
-def view_sections(views, chin, *, colours=None):
+def view_sections(views, chin, *, colours=None, source_chin=None):
     """Measure silhouette spans in standing-height units, independent of canvas padding."""
     profiles = {}
     tips = []
+    jaw = chin if source_chin is None else source_chin
     rows = np.linspace(0, 1, 101)
     paired = 'side' in views and views['side'] == views.get('back')
     if paired:
@@ -304,17 +356,17 @@ def view_sections(views, chin, *, colours=None):
             return None
         profiles[angle] = np.interp(rows, np.arange(h)/(h-1), gaussian_filter1d(span, .012*h))
         if colours is not None and 'back' in views:
-            tip = _visible_tip(*figure, chin, colours)
+            tip = _visible_tip(*figure, jaw, colours)
             if tip is not None:
                 tips.append(tip)
     upper = (rows >= chin*.32) & (rows <= chin*.62)
     ratio = np.median(profiles['side'][upper] / profiles['back'][upper])
     result = dict(headRatio=round(float(np.clip(ratio, .68, 1.08)), 4),
                   width=profiles['back'].round(5).tolist(), depth=profiles['side'].round(5).tolist())
-    # A front view can hide the long locks completely. Require both other
-    # views to support an extension so a matching skirt cannot set its length.
+    # A matching vest or hem can extend the colour mask on one view.
+    # Locate the tips in the source, then scale the chin-to-tip span once.
     if len(tips) == 2:
-        result['hairTip'] = round(min(tips), 3)
+        result['hairTip'] = round(chin+(min(tips)-jaw)*(1.-chin)/(1.-jaw), 3)
     return result
 
 
@@ -380,15 +432,17 @@ def _visible_tip(image, solid, source_chin, colours):
 
 
 def _hair(chin, pieces, tip):
+    head, back = map(_width, pieces[:2])
+    # Compare corresponding sections from crown to cheek. A bob flares at
+    # the jaw on both views. Comparing its crown against the front cheeks
+    # would stretch the entire rear skull into a curtain of hair.
+    ratios = [_band(back, t, t+.15)/_band(head, t, t+.15) for t in (.2, .35, .5)]
+    if np.median(ratios) >= .8:
+        return chin
     if tip is not None:
         return tip
-    head, back = map(_width, pieces[:2])
-    # Each cutout fills its own cell. Recover relative length by fitting
-    # the two skull widths. A short rear view belongs on the head itself.
-    face = _band(head, .46, .64)
-    if _band(back, .35, .5) >= .8*face:
-        return chin
     # Use the narrower crown widths to discount bows and side tufts.
+    face = _band(head, .46, .64)
     crown = np.percentile(back[round(.15*len(back)):round(.40*len(back))], 25)
     return float(np.clip(chin*face/crown, chin, 1.))
 
@@ -441,6 +495,10 @@ def estimate(reference, sheet, layout, compact, character=None, *, lined=False):
                 seam = (start+np.argmax(contrast[start:stop])+delta)/h
                 hem = chin+(seam-original)*(1-chin)/(1-original)
                 tip = max(body[1], tip or chin)
-        values = (chin, hem, _hair(chin, pieces, tip))
+        hair = tip if lined and body else _hair(chin, pieces, tip)
+        if hair == chin:
+            # A matching garment colour cannot extend a cropped rear view.
+            colours = None
+        values = (chin, hem, hair)
         source = 'reference' if body else 'sheet'
     return [round(float(x), 3) for x in values], source, standing, None if lined else colours

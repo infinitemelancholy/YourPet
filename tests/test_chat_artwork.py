@@ -11,7 +11,7 @@ from petgen import project, sheet_model, wardrobe
 from petgen.chat import _previous_artwork
 from petgen.face_landmarks import locate
 from petgen.face_topology import eyelids
-from petgen.sheet_proportions import _compact, _compact_base, _hair, _inset_bounds, _visible_tip, view_sections
+from petgen.sheet_proportions import _compact, _compact_base, _hair, _inset_bounds, _standing, _visible_tip, view_sections
 from petgen.sheet_rig import humanoid_skeleton, seat_collar
 
 
@@ -144,6 +144,33 @@ class ChatArtworkTest(unittest.TestCase):
         self.assertGreater(a['leftLowerLeg'][2], a['leftFoot'][2])
         self.assertLess(a['neck'][2], a['spine'][2])
 
+    def test_textured_border_needs_person_segmentation_before_cropping(self):
+        from petgen.sheet_proportions import _figure
+
+        with TemporaryDirectory() as d:
+            ref = Path(d)/'front.png'
+            # A low-contrast wall with a brightly lit strip beside a dress.
+            wall = np.linspace(100, 170, 240, dtype=np.uint8)
+            image = np.broadcast_to(wall[None, :, None], (320, 240, 3)).copy()
+            image[40:280, 72:168] = [50, 40, 45]
+            Image.fromarray(image).save(ref)
+            rgb, mask = _figure(ref, None, allow_photo=True)
+            self.assertIsNone(mask)
+            self.assertEqual(rgb.shape, image.shape)
+
+    def test_raised_foot_does_not_shorten_neutral_rig(self):
+        points = {'face_8': (.5, .20)}
+        for side, x in [('left', .56), ('right', .44)]:
+            for name, y in [('hip', .47), ('knee', .68), ('ankle', .91), ('heel', .96)]:
+                points[side+'_'+name] = (x, y)
+        standing = humanoid_skeleton(.28, _standing(points))
+        for side in ('left', 'right'):
+            lifted = {**points, side+'_ankle': (.65, .55), side+'_heel': (.67, .57)}
+            self.assertEqual(humanoid_skeleton(.28, _standing(lifted)), standing)
+            del lifted['left_heel'], lifted['right_heel']
+            self.assertIsNone(_standing(lifted))
+        self.assertIsNone(_standing({**points, 'left_ankle': (.7, .63), 'right_ankle': (.3, .60)}))
+
     def test_profile_retains_a_vault_socket_nose_and_forward_chin(self):
         y,x = np.indices((200,200))
         tile = np.full((200,200,4),255,np.uint8)
@@ -196,6 +223,8 @@ class ChatArtworkTest(unittest.TestCase):
                 Image.fromarray(mask).save(views[key])
             fit = view_sections(views, .33, colours=colours)
             self.assertAlmostEqual(fit['hairTip'], .67, delta=.013)  # width filter radius
+            stylized = view_sections(views, .33, colours=colours, source_chin=.2)
+            self.assertAlmostEqual(stylized['hairTip'], .33+.47*.67/.8, delta=.013)
             mask[:134, 30:55] = [*coat, 255]
             Image.fromarray(mask).save(views['side'])
             self.assertNotIn('hairTip', view_sections(views, .33, colours=colours))
@@ -299,6 +328,10 @@ class ChatArtworkTest(unittest.TestCase):
     def test_short_hair_stays_on_the_head_and_long_hair_uses_visible_length(self):
         head = np.ones((100, 95), bool)
         self.assertEqual(_hair(.33, [head, head], None), .33)
+        # Matching red clothing can touch a flared bob in the colour mask.
+        y, x = np.ogrid[:100, :140]
+        bob = np.abs(x-70) < 20+.48*y
+        self.assertEqual(_hair(.33, [bob, bob], .65), .33)
         long = np.ones((180, 90), bool)
         self.assertAlmostEqual(_hair(.33, [head, long], None), .627)
 

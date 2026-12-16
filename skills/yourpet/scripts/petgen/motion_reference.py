@@ -311,6 +311,15 @@ class DWPoseOpenCV:
             net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
             net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
 
+    def landmarks(self, image, boxes):
+        """Run the pose stage on person boxes, or the entire cutout for an empty list."""
+        keypoints, scores = self.pose.inference_pose(self.pose_net, boxes, image)
+        if keypoints.shape[1] != len(JOINT_NAMES):
+            raise ValueError("Unexpected whole-body landmark layout")
+        return [[dict(name=name, x=float(p[0]), y=float(p[1]), score=float(s))
+                 for name, p, s in zip(JOINT_NAMES, points, confidence)]
+                for points, confidence in zip(keypoints, scores)]
+
     def infer(self, rgb, *, allow_full_frame_inference=False, min_box_height=0):
         image = np.asarray(rgb)
         if image.ndim != 3 or image.shape[2] != 3 or image.dtype != np.uint8:
@@ -322,14 +331,10 @@ class DWPoseOpenCV:
         inference_kind = "detected-person" if detected else "full-frame-inferred" if allow_full_frame_inference else "not-run"
         observations = []
         if detected or allow_full_frame_inference:
-            keypoints, scores = self.pose.inference_pose(self.pose_net, boxes, image)
-            if keypoints.shape[1] != len(JOINT_NAMES):
-                raise ValueError("Unexpected whole-body landmark layout")
-            for index, (points, confidence) in enumerate(zip(keypoints, scores)):
+            for index, joints in enumerate(self.landmarks(image, boxes)):
                 box = boxes[index].tolist() if detected else [0, 0, image.shape[1], image.shape[0]]
                 observations.append(dict(detectionId=index, bbox=box, inferenceKind=inference_kind,
-                                         joints=[dict(name=name, x=float(p[0]), y=float(p[1]), score=float(s))
-                                                 for name, p, s in zip(JOINT_NAMES, points, confidence)]))
+                                         joints=joints))
         return dict(schema="petgen-pose-observation-v1", estimator="dwpose-opencv-cpu",
                     detectionState="detected" if detected else "no-person-detected",
                     inferenceKind=inference_kind, observations=observations,
