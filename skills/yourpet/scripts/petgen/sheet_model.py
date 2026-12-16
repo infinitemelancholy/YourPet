@@ -519,12 +519,12 @@ def volume(atlas, part, height, rest=None, relief=None, side_atlas=None, feature
     # Budget triangles in model space. A skirt or a long lock can cover
     # twice the height of an arm even if both fill an identical atlas cell.
     samples = np.clip(max(w, h)*.32, 104., 156.)
+    step = max(1., max(tile.shape[:2])/samples)
     detail = None
     if owners is not None:
         # Resolve narrow cuts between materials as well as the silhouette.
         # The extra vertices take part in the profile fit and skin binding.
         from scipy.ndimage import maximum_filter, minimum_filter
-        step = max(tile.shape[:2])/samples
         size = max(3, 2*int(.5*step)+1)
         detail = maximum_filter(owners, size) != minimum_filter(owners, size)
         if part['id'] == 'head' and features:
@@ -538,7 +538,7 @@ def volume(atlas, part, height, rest=None, relief=None, side_atlas=None, feature
             for joint in part['bones'][1:]:
                 detail |= (abs(rows-rest[joint][1])<h*.055)[:,None]
     region = build_layer_volume(tile, part['centerDepth'], part['thickness'],
-                                sample_step=max(1., max(tile.shape[:2])/samples),
+                                sample_step=step,
                                 depth_profile=part.get('depthProfile'), back_rgba=tile, detail=detail)
     # Each registered cell denotes one connected part. Thin ink bridges
     # can vanish on the mesh grid and leave floating triangles in a turn.
@@ -592,16 +592,21 @@ def volume(atlas, part, height, rest=None, relief=None, side_atlas=None, feature
         v = region['uv'][:, 1]
         pos[:, 1] = y + h*np.interp(v, [0, source, 1], [0, target, 1])
     if part['id'] == 'body':
-        # Each horizontal cross-section is an ellipse. Depth grows with
-        # the visible width of the head, shoulders and belly independently.
-        occupied = tile[:, :, 3] >= 96
-        rows = np.flatnonzero(occupied.any(axis=1))
-        v = region['uv'][:, 1]*tile.shape[0]-.5
-        left = np.interp(v, rows, np.argmax(occupied[rows], axis=1))
-        right = np.interp(v, rows, tile.shape[1]-1-np.argmax(occupied[rows, ::-1], axis=1))
-        px = region['uv'][:, 0]*tile.shape[1]-.5
-        half = np.maximum(.5, (right-left+1)*.5)
-        depth = np.sqrt(np.maximum(0., half**2 - (px-.5*(left+right))**2))
+        # Sweep inscribed spheres instead of extruding a whole scanline.
+        # The distance to the nearest valid centre gives the largest depth
+        # at each radius. Separate ears and tufts cannot inflate one another.
+        import cv2
+        from scipy.ndimage import gaussian_filter, map_coordinates
+        solid = np.pad(tile[:, :, 3] >= 96, 1).astype(np.uint8)
+        inside = cv2.distanceTransform(solid, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)[1:-1, 1:-1]
+        envelope = np.zeros_like(inside)
+        for radius in np.linspace(1., inside.max(), max(2, int(np.ceil(inside.max()/step)))):
+            gap = cv2.distanceTransform((inside < radius).astype(np.uint8), cv2.DIST_L2,
+                                        cv2.DIST_MASK_PRECISE)
+            np.maximum(envelope, (radius-.5)**2 - gap*gap, out=envelope)
+        uv = region['uv']*tile.shape[1::-1]-.5
+        depth = map_coordinates(gaussian_filter(np.sqrt(envelope), step*.65),
+                                uv[:, ::-1].T, order=1, mode='nearest')
         pos[:, 2] = np.sign(pos[:, 2])*depth*part['thickness']*height/tile.shape[1]
     lateral = None
     if 'skull' in part:
@@ -663,6 +668,42 @@ def volume(atlas, part, height, rest=None, relief=None, side_atlas=None, feature
             left = np.argmax(mask[rows], axis=1)
             right = mask.shape[1]-1-np.argmax(mask[rows, ::-1], axis=1)
             return np.interp(y, rows, left), np.interp(y, rows, right), y
+
+        if part['id'] == 'body':
+            # Bake the rear on the same contour as the front. Interpolating
+            # rear UVs across two different tufts can run through background
+            # or turn a few outline pixels into a stripe along the seam.
+            def rim_paint(texture):
+                from scipy.ndimage import maximum_filter
+                mask = texture[:, :, 3] >= 160
+                distance = distance_transform_edt(np.pad(mask, 1))[1:-1, 1:-1]
+                margin = np.clip(min(mask.shape)*.026, 2., 7.)
+                # The mesh already cuts the silhouette. Extend paint through
+                # gaps in the *other* view so triangles cannot sample air.
+                # A narrow tip keeps its own centre colour, even when it is
+                # thinner than the usual inset on the main body.
+                local = maximum_filter(distance, 2*int(np.ceil(margin))+1)
+                core = mask & (distance >= np.minimum(margin, .8*local))
+                near = distance_transform_edt(~core, return_distances=False, return_indices=True)
+                return texture[tuple(near)], distance
+
+            front, dist = rim_paint(tile)
+            back, _ = rim_paint(rear)
+            h, w = tile.shape[:2]
+            v = (np.arange(h)+.5)/h
+            a, b, _ = edges(tile, v)
+            left, right, row = edges(rear, v)
+            t = (np.arange(w)-a[:, None])/np.maximum(1., b-a)[:, None]
+            col = right[:, None]-np.clip(t, 0, 1)*(right-left)[:, None]
+            back = cv2.remap(back, col.astype(np.float32),
+                             np.broadcast_to(row[:, None], (h, w)).astype(np.float32),
+                             cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+            # Both halves meet on the shared ring. Keep the original front
+            # painting and transition to the rear within one mesh interval.
+            blend = np.clip((dist-1.)/step, 0., 1.)[:, :, None]
+            region['front_rgba'] = front
+            region['back_rgba'] = np.rint(front*(1.-blend)+back*blend).astype(np.uint8)
+            return region
 
         u, v = region['uv'].T
         a, b, _ = edges(tile, v)
