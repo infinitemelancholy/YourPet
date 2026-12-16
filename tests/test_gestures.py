@@ -15,6 +15,27 @@ from petgen.vrm_reference_motion import _write_vrma
 
 
 class GestureTest(unittest.TestCase):
+    def test_eye_line_does_not_roll_the_head_over_during_a_turn(self):
+        from scipy.spatial.transform import Rotation
+        names = ['hips', 'head', 'leftLowerArm', 'leftHand', 'rightLowerArm', 'rightHand']
+        rig = dict(joint_names=names, joint_parents=np.array([-1,0,0,2,0,4]),
+                   joint_offsets=np.zeros((len(names),3)))
+        # The detector reports eyes in frontal order even as the back of
+        # the head faces the camera, then loses them for one exposure.
+        eyes = [dict(name='left_eye', x=36, y=24, score=.95),
+                dict(name='right_eye', x=16, y=20, score=.95)]
+        yaw = [0, 0, 0, 40, 80, 130, 175, -175, -120, -60, 0, 0, 0]
+        rows = [dict(ptsMs=i*40, observations=[dict(joints=[] if i==7 else eyes)]) for i in range(len(yaw))]
+        poses = np.tile(np.eye(3), (len(rows), len(names), 1, 1))
+        poses[:, 1] = Rotation.from_euler('y', yaw, degrees=True).as_matrix()
+        before = poses[:, 1].copy()
+        counts = Counter()
+        apply_gestures(rows, poses, rig, .45, counts)
+        np.testing.assert_allclose(poses[5:9, 1], before[5:9], atol=1e-8)
+        self.assertGreater(poses[0, 1, 1, 0], .15)
+        self.assertGreater(poses[-1, 1, 1, 0], .15)
+        self.assertEqual(counts['eyeLine'], 9)
+
     def test_smoothing_keeps_clear_blink_contact_without_forcing_blur_or_downward_gaze(self):
         names = ['hips', 'head', 'leftLowerArm', 'leftHand', 'rightLowerArm', 'rightHand']
         rig = dict(joint_names=names, joint_parents=np.array([-1,0,0,2,0,4]),

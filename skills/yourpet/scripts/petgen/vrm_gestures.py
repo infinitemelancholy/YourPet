@@ -238,15 +238,23 @@ def apply_gestures(rows, poses, rig, threshold, counts):
         return Rotation.from_euler(name, angles).as_matrix()
 
     head = names.index('head')
+    # A detector can report a frontal eye pair through a turn. On the
+    # back of the head the projected horizontal axis has reversed, so
+    # treating its angle as roll would turn an upright head upside down.
+    basis = world[:, head]
+    facing = np.minimum(basis[:, 0, 0], basis[:, 2, 2])
     tilt = []
-    for p in points:
+    for p, front in zip(points, facing, strict=True):
         line = p['left_eye']-p['right_eye'] if 'left_eye' in p and 'right_eye' in p else None
-        tilt.append(np.arctan2(line[1], line[0]) if line is not None and line[0] >= 6. else None)
+        tilt.append(np.arctan2(line[1], line[0]) if front > 0 and line is not None and line[0] >= 6. else None)
     counts['eyeLine'] += sum(t is not None for t in tilt)
     if any(t is not None for t in tilt):
-        current = np.arctan2(world[:, head, 1, 0], world[:, head, 0, 0])
+        current = np.arctan2(basis[:, 1, 0], basis[:, 0, 0])
         correction = [np.clip(t, -.64, .64)-a if t is not None else None for t, a in zip(tilt, current)]
         delta = _sample(correction, times, .044, 0.)
+        # Fade the smoothed correction as the eye line foreshortens.
+        # Interpolation across missing landmarks must respect the same turn.
+        delta *= np.clip(2.*facing, 0., 1.)
         world[:, head] = axis('z', delta) @ world[:, head]
         poses[:, head] = world[:, parents[head]].transpose(0, 2, 1) @ world[:, head]
 
