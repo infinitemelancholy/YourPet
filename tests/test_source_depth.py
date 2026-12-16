@@ -76,6 +76,15 @@ class PoseDepthTest(unittest.TestCase):
         self.assertEqual(self.depth.attach(self.image, 0, self.observations)['state'], 'ambiguous-landmark-poses')
         self.assertEqual(self.observations, before)
 
+    def test_hidden_heel_keeps_the_observed_knee_and_ankle(self):
+        self.result.pose_landmarks[0][BODY_LANDMARKS['right_heel']].visibility = .2
+        body = {}
+        self.depth.attach(self.image, 20, self.observations, body=body)
+        self.assertEqual(body['left'].shape, (5, 3))
+        self.assertEqual(body['right'].shape, (3, 3))
+        ankle = self.result.pose_world_landmarks[0][BODY_LANDMARKS['right_ankle']]
+        np.testing.assert_allclose(body['right'][-1], [ankle.x, ankle.y, -ankle.z])
+
     def test_cut_restarts_tracker_and_same_shot_preserves_original_clock(self):
         self.depth.attach(self.image, 900, deepcopy(self.observations), shot_id=7)
         repeated = self.depth.attach(self.image, 900, deepcopy(self.observations), shot_id=7)

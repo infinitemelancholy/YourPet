@@ -391,7 +391,11 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
             continue
         for prepared in chosen:
             if weight_shift:
-                for chain in prepared.get('details', {}).get('body', {}):
+                for chain, points in prepared.get('details', {}).get('body', {}).items():
+                    if chain in ('left', 'right'):
+                        detail_counts[chain+'LegBody3D'] += 1
+                        if len(points) == 3:
+                            continue
                     detail_counts[chain+'Body3D'] += 1
             if on_pose is not None:
                 joints = {p['name']: p for p in prepared['observations'][0]['joints']}

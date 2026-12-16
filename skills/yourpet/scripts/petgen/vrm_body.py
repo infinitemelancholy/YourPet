@@ -53,12 +53,12 @@ def fit_body(rows, times, worlds, names, smooth, rest):
     """Use the torso as a moving coordinate frame for the arms and knees."""
     body = [r.get('details', {}).get('body', {}) for r in rows]
 
-    def track(key):
-        measured = np.array([key in b for b in body])
+    def track(key, count=None):
+        measured = np.array([key in b and (count is None or len(b[key]) >= count) for b in body])
         i = np.flatnonzero(measured)
         if len(i) < 3:
             return None, None
-        data = np.array([body[k][key] for k in i])
+        data = np.array([body[k][key][:count] for k in i])
         # Filter in metres, before deriving any rotations or normalizing
         # near-straight segments. Unobserved spans fade to the planar pose.
         xyz = np.array([np.interp(times, times[i], v) for v in data.reshape(len(i), -1).T])
@@ -125,10 +125,10 @@ def fit_body(rows, times, worlds, names, smooth, rest):
         arm, visible = track(side+'Arm')
         if arm is not None:
             _fit_arm(worlds, names, rest, side, arm, trunk, torso_weight*visible)
-        chain, observed = track(side)
+        chain, observed = track(side, 3)
         if chain is None:
             continue
-        hip, knee, ankle, heel, toe = chain
+        hip, knee, ankle = chain
         thigh, shin = _unit(knee-hip), _unit(ankle-knee)
         # The knee has one flexion axis. Use the measured plane when bent
         # and the pelvic axis near extension where a cross product is noisy.
@@ -149,6 +149,18 @@ def fit_body(rows, times, worlds, names, smooth, rest):
         femur = femur @ _axis('x', -.5*np.minimum(flexion, 0.))
         flexion = np.clip(flexion, 0., 2.72)
         tibia = femur @ _axis('x', -flexion)
+        # A foreshortened calf can put the heel behind the knee.
+        # Keep the bend while the shoe fades to its projected pose.
+        depth = np.maximum(abs(thigh[:, 2]), abs(shin[:, 2]))
+        weight = torso_weight*np.clip(.28+1.65*depth+.40*abs(facing), 0., 1.)
+        for part, frame in (('UpperLeg', femur), ('LowerLeg', tibia)):
+            k = names.index(side+part)
+            worlds[:, k] = _blend(worlds[:, k], frame, observed*weight)
+
+        shoe_track, shoe_seen = track(side, 5)
+        if shoe_track is None:
+            continue
+        heel, toe = shoe_track[3:]
         foot = _unit(toe-heel)
         outward = np.arctan2(foot[:, 0], foot[:, 2])-facing
         yaw = facing+np.clip(np.arctan2(np.sin(outward), np.cos(outward)), -.85, .85)
@@ -156,9 +168,5 @@ def fit_body(rows, times, worlds, names, smooth, rest):
         elevation = (ankle-hip)[:, 1]/(np.linalg.norm(knee-hip, axis=1)+np.linalg.norm(ankle-knee, axis=1))
         toe_pitch *= np.clip((.96-elevation)/.30, 0., 1.)
         shoe = _axis('y', yaw) @ _axis('x', toe_pitch)
-        # Use depth most strongly when the projected segment is foreshortened.
-        depth = np.maximum(abs(thigh[:, 2]), abs(shin[:, 2]))
-        weight = observed*torso_weight*np.clip(.28+1.65*depth+.40*abs(facing), 0., 1.)
-        for part, frame in (('UpperLeg', femur), ('LowerLeg', tibia), ('Foot', shoe)):
-            k = names.index(side+part)
-            worlds[:, k] = _blend(worlds[:, k], frame, weight)
+        k = names.index(side+'Foot')
+        worlds[:, k] = _blend(worlds[:, k], shoe, shoe_seen*weight)

@@ -173,7 +173,11 @@ class PoseDepth:
             for key, indices in (('torso', (23, 24, 11, 12)),
                                  ('leftArm', (11, 13, 15)), ('rightArm', (12, 14, 16)),
                                  ('left', (23, 25, 27, 29, 31)), ('right', (24, 26, 28, 30, 32))):
-                if all(min(_confidence(landmarks[i]), _confidence(world[i])) >= MIN_SCORE for i in indices):
+                visible = [min(_confidence(landmarks[i]), _confidence(world[i])) >= MIN_SCORE for i in indices]
+                if key in ('left', 'right') and not all(visible[3:]):
+                    # A hidden heel or toe only removes shoe orientation.
+                    indices, visible = indices[:3], visible[:3]
+                if all(visible):
                     body[key] = np.array([(world[i].x, world[i].y, -world[i].z) for i in indices])
         accepted = []
         for name, (row, xyz, confidence, _) in matches.items():

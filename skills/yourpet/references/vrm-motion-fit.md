@@ -28,13 +28,16 @@ Run `python scripts/setup_models.py --core --dwpose --gestures --pose-depth` bef
 | `eyeLine` | Both eyes supported a head tilt estimate. |
 | `torsoBody3D` | A matching body supplied estimates of both hips and shoulders. |
 | `leftArmBody3D`, `rightArmBody3D` | The shoulder, elbow and wrist were visible together. |
+| `leftLegBody3D`, `rightLegBody3D` | The hip, knee and ankle supplied a measured leg bend. This includes frames with a visible heel and toe. |
 | `leftBody3D`, `rightBody3D` | The hip, knee, ankle, heel and toe were visible together. |
 | `left3D`, `right3D` | Hand landmarks supplied a palm normal. |
 | `left2D`, `right2D` | Projected knuckles supplied a fallback orientation. |
 | `leftFingers3D`, `rightFingers3D` | The hand supplied 21 landmarks for joint bends and finger spread. |
 | `leftFingers2D`, `rightFingers2D` | The projected fingers supplied visible bends and spread. Depth remains unknown. |
 
-Single-camera depth is an estimate. The solver fits the torso, scales bent arms to the character and estimates a hinge plane for each knee. If a torso or leg track disappears for up to 100 ms between two measurements in the same shot, the solver interpolates that 3D chain to preserve the bend. Longer gaps and missing ends fade toward the projected pose. Coverage counts only measured chains. Check the ankle path through crossed steps and high lifts.
+Single-camera depth is an estimate. The solver fits the torso, scales bent arms to the character and estimates a hinge plane for each knee. During a run the heel can disappear behind the calf. The knee keeps its measured bend while the shoe orientation follows the available heel and toe measurements.
+
+The solver bridges gaps of up to 100 ms between measurements in the same shot, separately for the torso, legs and shoes. Longer gaps and missing ends fade toward the projected pose. Coverage counts only measured chains. Check the ankle path through crossed steps and high lifts.
 
 For a supported turn, `motion.pivotTurns` records the interval, support foot, angle and number of rear-view cues. The solver interpolates body poses between the two frontal stances. Check those intervals against the original footage, especially when the performer's back hides the limbs.
 

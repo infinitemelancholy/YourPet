@@ -117,6 +117,19 @@ class ArticulationTest(unittest.TestCase):
         np.testing.assert_allclose(world[1:8, 1, 2, 1], 1., atol=1e-6)
         np.testing.assert_allclose(world[[0, 8, 9, 10, 11, 14], 1, 2, 1], 0., atol=1e-6)
 
+    def test_foreshortened_shin_survives_a_long_gap_in_shoe_orientation(self):
+        names = ['hips', 'leftUpperLeg', 'leftLowerLeg', 'leftFoot']
+        torso = [[.12, 0., 0.], [-.12, 0., 0.], [.18, -.45, 0.], [-.18, -.45, 0.]]
+        leg = [[.12, 0., 0.], [.12, .4, 0.], [.12, .4, -.4]]
+        shoe = [[.12, .4, -.44], [.22, .4, -.32]]
+        rows = [dict(details=dict(body=dict(torso=torso, left=leg+shoe if i in (0, 1, 10, 11) else leg)))
+                for i in range(12)]
+        world = np.tile(np.eye(3), (len(rows), len(names), 1, 1))
+        fit_body(rows, np.arange(len(rows))*.04, world, names, lambda x, sigma: x, None)
+        np.testing.assert_allclose(world[:, 2, 2, 1], -1., atol=1e-6)
+        np.testing.assert_allclose(world[5, 3], np.eye(3), atol=1e-6)
+        self.assertGreater(world[0, 3, 0, 2], .5)
+
     def test_rear_view_wraps_without_a_false_front_pose(self):
         from scipy.ndimage import gaussian_filter1d
 
