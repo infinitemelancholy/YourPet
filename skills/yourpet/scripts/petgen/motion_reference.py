@@ -114,7 +114,7 @@ class MediaFrame:
 def decode_media(path, frame_durations_ms=None, *, first_frame=None, last_frame=None):
     """Decode native frames without FPS conversion; directories need durations.
 
-    Video timestamps remain source PTS (including a nonzero start). GIF uses
+    Keep native PTS and mark reconstructed video timing explicitly. GIF uses
     composited Pillow frames and individual delays. Directory order is natural
     filename order. A sequence.json list may specify {file,durationMs} instead.
     """
@@ -194,12 +194,47 @@ def _iter_selected_frames(source, frame_durations_ms, first, last):
         yield from _iter_video_frames(source, first, last)
 
 
+def _presentation_times(stream, frames, first, stop):
+    stamps = [(f["pts"], "source") if "pts" in f else (f.get("best_effort_timestamp"), "best-effort")
+              for f in frames]
+    durations = [f.get("duration", f.get("pkt_duration")) for f in frames]
+    # With no PTS, reordered B-frames can leave a shifted DTS clock and
+    # untimed flush frames. Reconstruct the entire clock, including the
+    # preroll before a requested cut, only for an exact constant cadence.
+    if (all("pts" not in f for f in frames) and any(t is None for t, _ in stamps)
+            and "start_pts" in stream and len(set(durations)) == 1 and durations[0]
+            and durations[0]*len(frames) == stream.get("duration_ts")):
+        stamps = [(stream["start_pts"]+i*durations[0], "constant-duration") for i in range(len(frames))]
+
+    def pts(index):
+        tick = stamps[index][0]
+        if tick is None:
+            raise ValueError(f"Video frame {index} has no presentation timestamp")
+        return int(tick)
+
+    clock = []
+    for i in range(first, stop):
+        tick = pts(i)
+        if i+1 < len(frames):
+            ticks = pts(i+1)-tick
+        elif durations[i] is not None:
+            ticks = int(durations[i])
+        elif i:
+            ticks = tick-pts(i-1)
+        else:
+            raise ValueError("Video has no recoverable frame duration")
+        if ticks <= 0:
+            raise ValueError("Non-increasing or invalid video PTS cannot define a motion timeline")
+        clock.append((tick, ticks, stamps[i][1]))
+    return clock
+
+
 def _iter_video_frames(source, first, last):
     filename = native(source)
     probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "V:0",
                             "-show_frames", "-show_streams", "-show_entries",
                             "frame=pts,best_effort_timestamp,duration,pkt_duration:"
-                            "stream=width,height,time_base:stream_side_data=rotation",
+                            "stream=width,height,time_base,start_pts,duration_ts:stream_side_data=rotation",
                             "-of", "json", filename], capture_output=True)
     if probe.returncode:
         raise ValueError("ffprobe could not read motion reference: " + probe.stderr.decode(errors="replace").strip())
@@ -226,14 +261,7 @@ def _iter_video_frames(source, first, last):
         command += ["-frames:v", str(stop-first)]
     command += ["-vsync", "0", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
 
-    def pts(index):
-        stamp = timestamps[index]
-        if "pts" in stamp:
-            return int(stamp["pts"]), "source"
-        if "best_effort_timestamp" not in stamp:
-            raise ValueError(f"Video frame {index} has no presentation timestamp")
-        return int(stamp["best_effort_timestamp"]), "best-effort"
-
+    clock = _presentation_times(stream, timestamps, first, stop)
     with TemporaryFile() as errors, subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors) as decoded:
         short_frame = False
         for index in range(first, stop):
@@ -241,19 +269,7 @@ def _iter_video_frames(source, first, last):
             if len(raw) != bytes_per_frame:
                 short_frame = True
                 break
-            tick, kind = pts(index)
-            stamp = timestamps[index]
-            duration = stamp.get("duration", stamp.get("pkt_duration"))
-            if index + 1 < len(timestamps):
-                ticks = pts(index + 1)[0] - tick
-            elif duration is not None:
-                ticks = int(duration)
-            elif index > 0:
-                ticks = tick - pts(index - 1)[0]
-            else:
-                raise ValueError("Video has no recoverable frame duration")
-            if ticks <= 0:
-                raise ValueError("Non-increasing or invalid video PTS cannot define a motion timeline")
+            tick, ticks, kind = clock[index-first]
             image = np.frombuffer(raw, np.uint8).reshape(height, width, 3).copy()
             yield MediaFrame(index, float(tick * ms_per_tick), float(ticks * ms_per_tick), image,
                              f"{source_hash}:{index}", pts_ticks=tick, pts_time_base=time_base, pts_kind=kind)

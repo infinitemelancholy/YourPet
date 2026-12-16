@@ -6,13 +6,27 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/yourpet/scripts"))
 from petgen.motion_reference import (_apply_reference_translation, _compile_source_segments,
-                                     associate_tracks, compile_observed_motion)
+                                     _presentation_times, associate_tracks, compile_observed_motion)
 from petgen.hand_targets import apply_hand_targets, apply_pose_corrections
 from petgen.rig import rotation_between
 from petgen.wrist_clearance import _limit_gesture_offsets, _source_constraints
 
 
 class MotionReferenceTest(unittest.TestCase):
+    def test_delayed_frames_without_pts_use_the_full_stream_clock_for_cuts(self):
+        stream = dict(start_pts=90, duration_ts=12)
+        frames = [dict(best_effort_timestamp=t, duration=3) for t in (96, 99)]
+        frames.extend([dict(duration=3), dict(duration=3)])
+        self.assertEqual(_presentation_times(stream, frames, 1, 4),
+                         [(tick, 3, "constant-duration") for tick in (93, 96, 99)])
+        with self.assertRaisesRegex(ValueError, "no presentation timestamp"):
+            _presentation_times(dict(stream, duration_ts=14), frames, 0, 4)
+
+    def test_video_pts_and_variable_native_durations_survive_a_cut(self):
+        frames = [dict(pts=35), dict(pts=39, best_effort_timestamp=37), dict(pts=46, duration=5)]
+        self.assertEqual(_presentation_times({}, frames, 1, 3),
+                         [(39, 7, "source"), (46, 5, "source")])
+
     def test_wrist_clearance_selects_actor_indices_relative_to_each_source_segment(self):
         frames = [dict(sourceFrameId=str(i)) for i in (48, 49, 50, 51)]
         actor = dict(joints=[], actorTrackId="solo")
