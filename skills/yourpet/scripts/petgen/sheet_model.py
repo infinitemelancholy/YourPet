@@ -716,6 +716,15 @@ def volume(atlas, part, height, rest=None, relief=None, side_atlas=None, feature
             region['back_rgba'] = np.rint(front*(1.-blend)+back*blend).astype(np.uint8)
             return region
 
+        if 'skull' in part and 'crown' not in part:
+            from .sheet_head import fit_cap
+            fit_cap(region, part, height, rear)
+            # The actual silhouette, including gaps between locks, is
+            # already in the mesh. Avoid extruding the ink at its rim.
+            region['front_rgba'], _ = _rim_paint(tile)
+            region['back_rgba'], _ = _rim_paint(rear)
+            return region
+
         u, v = region['uv'].T
         a, b, _ = edges(tile, v)
         across = np.clip((u*tile.shape[1]-.5-a) / np.maximum(1., b-a), 0, 1)

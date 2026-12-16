@@ -185,6 +185,32 @@ class ChatArtworkTest(unittest.TestCase):
         self.assertGreater(front(227), front(195)+6)
         self.assertGreater(front(298), 45)
 
+    def test_short_hair_has_its_own_rear_surface_around_both_temples(self):
+        from petgen.sheet_details import describe, surface_groups
+
+        y,x = np.indices((160, 180))
+        tile = np.full((160, 180, 4), 255, np.uint8)
+        tile[:, :, 3] = 255*(((x-90)/86)**2+((y-80)/78)**2 < 1.)
+        atlas = np.hstack((tile, tile))
+        part = dict(id='head', surface='cutout', crop=[0, 0, 180, 160], rearCrop=[180, 0, 360, 160],
+                    placement=[320., 25., 360., 320.], skull=[500., 25., 345., 344.],
+                    centerDepth=0., thickness=.32)
+        volume = sheet_model.volume(atlas, part, 1000)
+        spec = describe([part], {'head': atlas}, None, None, 1000)['head']
+        groups = {key: indices for key, indices, _ in surface_groups(volume, spec, 'head', None, None)}
+        self.assertEqual(set(groups), {'head', 'head.hairCap'})
+        faces = volume['triangles'][groups['head.hairCap']]
+        uv = volume['back_uv'][faces]
+        # A longitude wrap under the jaw would stretch a whole row over one triangle.
+        self.assertLess(np.ptp(uv, axis=1).max(), .2)
+        pos = volume['positions'][faces].mean(axis=1)
+        rim = (abs(pos[:, 1]-185) < 10) & (abs(pos[:, 2]) < 16)
+        u = uv[rim, :, 0].mean(axis=1)
+        self.assertLess(u[pos[rim, 0] > 500].max(), .25)
+        self.assertGreater(u[pos[rim, 0] < 500].min(), .75)
+        # Long hair already supplies a shared chart for the crown and hanging locks.
+        self.assertNotIn('head', describe([dict(part, crown={})], {'head': atlas}, None, None, 1000))
+
     def test_matching_profile_is_measured_in_figure_units(self):
         with TemporaryDirectory() as tmp:
             views = {}

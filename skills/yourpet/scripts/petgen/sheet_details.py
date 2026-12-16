@@ -32,6 +32,7 @@ def describe(parts, atlases, landmarks, lids, height):
         solid = tile[:,:,3]>=96
         owner = np.zeros((h,w), dtype=np.uint8)
         names = [name]
+        cap = 'skull' in part and 'rearCrop' in part and 'crown' not in part
         def assign(key, mask):
             owner[mask] = len(names)
             names.append(name+'.'+key)
@@ -94,8 +95,10 @@ def describe(parts, atlases, landmarks, lids, height):
             assign('cuff',j>=_seam(tile,.63,.94))
         elif name.endswith('Leg') and humanoid:
             assign('shoe',j>=_seam(tile,.69,.91))
-        else:
+        elif not cap:
             continue
+        if cap:
+            names.append('head.hairCap')
         # Shallow relief follows light and dark paint at the scale of
         # a fabric fold or lock. Let it die out at the silhouette.
         relief = None
@@ -148,6 +151,8 @@ def surface_groups(region, spec, name, landmarks, scale):
             names = [*names,'outfit.lining','outfit.facing']
     if name in ('head','body'):
         feature[region['face_material']!=0] = 0
+        if 'head.hairCap' in names:
+            feature[region['face_material']==1] = names.index('head.hairCap')
     targets = {}
     if name == 'head' and landmarks:
         from .sheet_expression import expression_offsets

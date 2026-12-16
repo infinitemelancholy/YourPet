@@ -59,3 +59,43 @@ def shape_head(region, part, height, profile, features, fullness):
     # just because the front view has a few extra rows beside the chin.
     ends = np.clip((t-mouth)/(1.-mouth), 0., 1.)*np.clip((abs(px-mid)/width-.13)/.15, 0., 1.)
     pz[:] = centre+depth*(advance+original+core*(shell*radial-original)-.085*ends**2)
+
+
+def fit_cap(region, part, height, rear):
+    """Register the short rear hair around the same skull as the face."""
+    from scipy.ndimage import gaussian_filter1d
+
+    h, w = rear.shape[:2]
+    ink = rear[:, :, 3] >= 128
+    rows = np.flatnonzero(ink.any(axis=1))
+    contour = np.column_stack((ink[rows].argmax(axis=1), w-1-ink[rows, ::-1].argmax(axis=1)))
+    # Measure longitude around the skull, not the silhouette of the bangs.
+    mid, top, chin, width = part['skull']
+    x, y, z = region['positions'].T
+    back = part['centerDepth']*height-z
+    longitude = np.arctan2(abs(x-mid), back)
+    # A longitude seam would run through triangles under the jaw and
+    # at the crown. Project the cap continuously onto those two discs.
+    limit = .71*np.pi
+    azimuth = np.minimum(longitude, limit)
+    radius = np.maximum(.22*width, np.hypot(x-mid, back))
+    # Along a ring this gives a linear plus sinusoidal projection.
+    # Its slope stays positive all the way around to the temple.
+    across = .5-(x-mid)*(.15/np.sinc(azimuth/np.pi)+.08)/radius
+    base = max(chin, part['placement'][1]+part['placement'][3])
+    v = np.clip((y-top)/(base-top), .022, 1.)
+    # The last locks at the nape can be narrower than the jaw.
+    # Use rows with paint at the centre of the hair mass.
+    density = gaussian_filter1d(ink[:, w//4:3*w//4].mean(axis=1), .015*h)
+    bottom = np.flatnonzero(density>=.6*density.max())[-1]
+    row = v*bottom
+    left, right = (np.interp(row, rows, col) for col in
+                   gaussian_filter1d(contour.astype(float), .025*w, axis=0).T)
+    region['back_uv'] = np.column_stack(((left+across*(right-left)+.5)/w, (row+.5)/h))
+    # Keep the face and ear paint on the front, then let the rear
+    # drawing take over where the frontal projection collapses.
+    faces = region['triangles']
+    rim = longitude[faces].mean(axis=1)
+    temple = np.clip((v[faces].mean(axis=1)-.52)/.20, 0., 1.)
+    region['face_material'][:] = rim < limit-.06*(1.-temple)*np.pi
+    region['front_uv'] = region['uv']
