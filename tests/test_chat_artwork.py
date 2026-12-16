@@ -429,6 +429,21 @@ class ChatArtworkTest(unittest.TestCase):
         del points['right_heel']
         self.assertIsNone(_inset_bounds(points, 1000))
 
+    def test_faint_irises_and_lip_outscore_dark_marks_in_the_fringe(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/'face.png'
+            head = np.full((216, 224, 4), (248, 216, 186, 255), np.uint8)
+            y, x = np.ogrid[:216, :224]
+            for cx in (72, 152):
+                head[((x-cx)/14)**2+((y-141)/16)**2 < 1, :3] = 116
+            for cx in (90, 134):
+                head[89:106, cx-7:cx+8, :3] = 12
+            head[178:181, 100:125, :3] = 55
+            Image.fromarray(head).save(path)
+            recipe = dict(front=path, parts=[dict(id='head', crop=[0, 0, 224, 216])])
+            face = locate(recipe, False)
+            np.testing.assert_allclose(face[:6], [72, 141, 152, 141, 112, 179], atol=8)
+
     def test_face_is_local_to_the_registered_surface_and_requires_a_lip(self):
         with TemporaryDirectory() as tmp:
             path = Path(tmp)/'sheet.png'

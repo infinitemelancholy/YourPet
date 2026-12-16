@@ -62,7 +62,7 @@ def locate(recipe, compact):
 
     # Compare two dark regions with both the bridge and the cheeks. Hair,
     # horns and the outline are often darker than the irises themselves.
-    score = 0
+    candidates = []
     top, bottom = (.03, .4) if compact else (.43, .84)
     for gap in range(max(12, int(.18*w)), int(.46*w), max(1, w//64)):
         rows = np.arange(int(top*h), min(int(bottom*h), h-round(.4*gap)))
@@ -79,12 +79,22 @@ def locate(recipe, compact):
                            np.minimum(light[cheek, right], bridge)-dark[y, right])
         match *= solid[y, left] & solid[y, right] & solid[cheek, left] & solid[cheek, right]
         j, i = np.unravel_index(match.argmax(), match.shape)
-        if match[j, i] > score:
-            score = match[j, i]
-            cx, cy, span = int(centers[i]), int(rows[j]), gap
-    if score < 36:
-        return None
+        score = match[j, i]
+        if score >= 36:
+            # Give more weight to a contrast sustained over a wider socket.
+            candidates.append((score*np.sqrt(gap), int(centers[i]), int(rows[j]), gap))
 
+    # A high contrast pair can be the fringe. Require a matching lip
+    # before accepting the eye spacing. Keep the strongest complete fit.
+    for _, cx, cy, span in sorted(candidates, reverse=True):
+        face = _refine_face(gray, solid, compact, cx, cy, span)
+        if face:
+            return face
+    return None
+
+
+def _refine_face(gray, solid, compact, cx, cy, span):
+    h = gray.shape[0]
     # Lashes put the darkest band above the iris. Refine each pupil within
     # its own socket so large highlights don't move the entire face.
     cy += round((-.025 if compact else .085)*span)
