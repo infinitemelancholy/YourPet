@@ -146,6 +146,38 @@ class ArticulationTest(unittest.TestCase):
         self.assertTrue(np.all(world[:, :, 2, 2] < -.4))
         self.assertLess(np.max(np.linalg.norm(np.diff(world[:, 0, :, 2], axis=0), axis=1)), .4)
 
+    def test_rear_facing_heel_depth_flip_does_not_reverse_the_toes(self):
+        names = ['hips', 'leftUpperLeg', 'leftLowerLeg', 'leftFoot']
+        torso = [[-.12, 0., 0.], [.12, 0., 0.], [-.18, -.45, 0.], [.18, -.45, 0.]]
+        leg = [[-.12, 0., 0.], [-.12, .4, 0.], [-.12, .8, 0.], [-.12, .85, 0.]]
+        # Correct depth, a collapsed vector, then the wrong depth on
+        # alternating sides of the branch cut in the estimated heading.
+        rows = [dict(details=dict(body=dict(torso=torso, left=leg+[[x, .85, z]])))
+                for x, z in [(-.12, -.2), (-.12, 0.), (-.121, .2), (-.119, .2), (-.12, -.2)]]
+        world = np.tile(np.eye(3), (len(rows), len(names), 1, 1))
+        fit_body(rows, np.arange(len(rows))*.04, world, names, lambda x, sigma: x, None)
+        np.testing.assert_allclose(world[:, 3, :, 2], np.tile([0., 0., -1.], (len(rows), 1)), atol=.01)
+
+    def test_visible_toes_constrain_yaw_without_moving_the_other_ankle(self):
+        from petgen.vrm_dance import articulate
+
+        names = ['hips', 'head'] + [s+b for s in ('left', 'right') for b in
+                                   ('UpperArm', 'LowerArm', 'Hand', 'UpperLeg', 'LowerLeg', 'Foot')]
+        rest = np.zeros((len(names), 3))
+        rest[[names.index(s+'Foot') for s in ('left', 'right')], 1] = .6
+        rig = dict(joint_names=names, joint_parents=[-1]+[0]*(len(names)-1),
+                   joint_rest=rest, joint_offsets=rest)
+        joints = [dict(name=s+'_'+p, x=sign*x, y=y, score=score)
+                  for s, sign in [('left', 1), ('right', -1)]
+                  for p, x, y, score in [('shoulder', 18., 10., .95), ('hip', 12., 50., .95),
+                                          ('ankle', 13., 130., .95), ('heel', 13., 135., .95),
+                                          ('big_toe', 31., 135., .95 if sign > 0 else .1)]]
+        rows = [dict(ptsMs=40*i, observations=[dict(joints=joints)]) for i in range(8)]
+        poses = np.tile(np.eye(3), (len(rows), len(names), 1, 1))
+        articulate(rows, poses, rig, .45)
+        self.assertGreater(poses[:, names.index('leftFoot'), 0, 2].min(), .4)
+        np.testing.assert_allclose(poses[:, names.index('rightFoot'), 0, 2], 0., atol=1.e-6)
+
     def test_clearance_requires_two_visible_feet_and_rising_hips(self):
         rows = []
         hips = np.full(24, 100.)

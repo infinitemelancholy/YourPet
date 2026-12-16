@@ -163,7 +163,21 @@ def fit_body(rows, times, worlds, names, smooth, rest):
         heel, toe = shoe_track[3:]
         foot = _unit(toe-heel)
         outward = np.arctan2(foot[:, 0], foot[:, 2])-facing
-        yaw = facing+np.clip(np.arctan2(np.sin(outward), np.cos(outward)), -.85, .85)
+        # A rear view can reverse the estimated depth or collapse the
+        # heel-to-toe vector. Use its horizontal projection when the
+        # direction conflicts with the pelvis or its length collapses.
+        limit = .85
+        span = np.linalg.norm(toe-heel, axis=1)
+        length = max(1.e-8, np.percentile(span, 75))
+        x, _, z = ((toe-heel)/np.maximum(span, length)[:, None]).T
+        # Linearize sin(yaw) at the current facing, keeping the correction
+        # small in profile where horizontal displacement is ambiguous.
+        projected = np.clip((x-np.sin(facing))*np.cos(facing), -limit, limit)
+        measured = np.clip(np.arctan2(np.sin(outward), np.cos(outward)), -limit, limit)
+        # Project the normalized observation onto the pelvis forward axis.
+        # This falls off continuously when the sole shortens or tips up.
+        trust = np.clip((x*np.sin(facing)+z*np.cos(facing))/np.cos(limit), 0., 1.)
+        yaw = facing+measured+(projected-measured)*(1.-trust)**2*(1.+2.*trust)
         toe_pitch = np.arcsin(np.clip(-foot[:, 1], -.86, .86))
         elevation = (ankle-hip)[:, 1]/(np.linalg.norm(knee-hip, axis=1)+np.linalg.norm(ankle-knee, axis=1))
         toe_pitch *= np.clip((.96-elevation)/.30, 0., 1.)

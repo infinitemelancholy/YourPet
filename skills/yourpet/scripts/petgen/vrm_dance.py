@@ -133,6 +133,27 @@ def articulate(rows, poses, rig, threshold, *, broad_feet=False):
             worlds[:,i] = worlds[:,i] @ _axis('x', ratio*bend)
     from .vrm_body import fit_body
     fit_body(rows, times, worlds, names, smooth, rest)
+    # A monocular depth estimate may point a planted foot inward even
+    # when the heel and toes are clearly separated in the photograph.
+    # Reproject the forward vector and take a damped yaw step. Its
+    # derivative (z) vanishes for a side-on or downward-pointing foot.
+    for side, k in zip(('left', 'right'), feet):
+        target = np.zeros(len(rows))
+        confidence = np.zeros(len(rows))
+        for i, row in enumerate(joints):
+            heel = row.get(side+'_heel')
+            if not heel or heel['score'] < threshold:
+                continue
+            toes = [row[name] for name in (side+'_big_toe', side+'_small_toe')
+                    if name in row and row[name]['score'] >= threshold]
+            if toes:
+                target[i] = (np.mean([t['x'] for t in toes])-heel['x'])/(.26*scale)
+                confidence[i] = min(heel['score'], max(t['score'] for t in toes))
+        if confidence.any():
+            x, _, z = worlds[:, k, :, 2].T
+            delta = (np.clip(target, -1., 1.)-x)*z/(z*z+.25)
+            yaw = smooth(confidence*np.clip(delta, -.9, .9), .065)
+            worlds[:, k] = _axis('y', yaw) @ worlds[:, k]
     speed = np.linalg.norm(np.gradient(ankles, times, axis=0), axis=2)/scale
     contact = np.exp(-((floor[:,None]-ankles[:,:,1])/(.067*scale))**2-(speed/.53)**2)
     if measured:
