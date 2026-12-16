@@ -347,9 +347,8 @@ def register_compact(sheet, output, shoulder=.36, base=.82, reach=.28, *, layout
             row = mask[box[1]+int(at*(box[3]-box[1])), box[0]:box[2]]
             return (np.flatnonzero(row).mean()+.5)/len(row)*arm_w
         socket, _, z = joints[arm[0]]
-        # If the arm is nearly as thick as the upper link is long, a buried
-        # socket leaves no room to pivot the elbow clear of the body. Keep at
-        # least half the arm radius embedded at the shoulder.
+        # Thick sleeves need space for the elbow to swing clear of the
+        # body. The cap spans this distance back to the clavicle in bind space.
         upper_length = arm_h*(.4375-.125)
         clearance = np.clip(.5*arm_w-.6*upper_length, 0., .25*arm_w)
         x = socket + sign*clearance - axis(.125)
@@ -357,6 +356,7 @@ def register_compact(sheet, output, shoulder=.36, base=.82, reach=.28, *, layout
         for name, at in zip(arm, (.125,.4375,.75)):
             joints[name][0] = x+axis(at)
         place(side+'Arm', box, arm, x, y, arm_w, arm_h, z, arm_w*.84,
+              sleeveOffset=clearance,
               depthProfile=[[0,0,1],[.63,0,.84],[.84,.006,.52],[1,.006,.4]])
         leg = [side+k for k in ('UpperLeg','LowerLeg','Foot','Toes')]
         box = limbs[i+2]

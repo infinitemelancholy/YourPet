@@ -186,7 +186,7 @@ def fit_neck_height(points, fit):
 
 
 def build(parts_file, output, rig_file=None):
-    from .image_volume import build_layer_volume
+    from .image_volume import _normals, build_layer_volume
     from .image_sections import build_sections
     from .image_drape import build_drape
     from .image_fabric import build_fabric, sleeve_clearance
@@ -479,6 +479,22 @@ def build(parts_file, output, rig_file=None):
         positions = np.einsum('nw,nwi->ni',weights,bound)
         normals = np.einsum('nw,nwij,nj->ni',weights,rotation_array[ids],source_normals)
         normals /= np.maximum(np.linalg.norm(normals,axis=1,keepdims=True),1.e-10)
+        if 'sleeveOffset' in part:
+            # Extend the cap toward its clavicle in bind space. Only the
+            # fabric above the arm pivot follows the shoulder as it turns.
+            clavicle = parents[bones[0]]
+            pivot = target_array[keys.index(bones[0])]
+            axis = target_array[keys.index(bones[1])] - pivot
+            cap = rest[bones[0]][1] - part['placement'][1]
+            blend = np.clip((pivot-positions) @ axis / (cap*np.linalg.norm(axis)), 0., 1.)
+            blend = blend*blend*(3. - 2.*blend)
+            inward = target_array[keys.index(clavicle)] - pivot
+            positions += blend[:, None] * (inward * part['sleeveOffset']/np.linalg.norm(inward))
+            normals = _normals(positions, region['triangles'])
+            weights[:, :2] *= 1. - blend[:, None]
+            ids[blend > 0., 2] = keys.index(clavicle)
+            weights[:, 2] = blend
+            bones = [clavicle, *bones]
         vertices = (positions-origin)*units
         for side, cloud in soles.items():
             foot = side+'Foot'

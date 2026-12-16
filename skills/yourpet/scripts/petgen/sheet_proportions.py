@@ -91,7 +91,7 @@ def _figure(reference, garment, *, paired=False, allow_photo=False):
     return None
 
 
-def _compact_base(solid):
+def _compact_base(solid, rgb=None):
     """Find the cleft between two feet, connected to the floor below."""
     h, w = solid.shape
     # Scan up from the sole line. Enclosed holes, e.g. between an elbow
@@ -108,8 +108,6 @@ def _compact_base(solid):
     centre = np.median(distance[round(.35*h):round(.70*h)].argmax(1))
     offset = abs(np.arange(w)-centre)
     gap &= offset <= .19*h
-    if not gap.any():
-        return None
     # On a circular badge a point below the disc can be a shoe, but
     # the disc itself obscures the root of the leg.
     y, x = np.unravel_index(distance.argmax(), distance.shape)
@@ -124,6 +122,46 @@ def _compact_base(solid):
         # of its circumference matching within 2.5% still obscures depth.
         if solid[row[inside], col[inside]].sum() < 2*len(angles)/3:
             return None
+    if not gap.any():
+        if rgb is None:
+            return None
+        # Touching boots may share only a dark, painted seam.
+        # Sample two supported interiors on opposite sides of the body axis.
+        sole = round(.94*h)
+        span = max(2, round(min(.04*h, np.count_nonzero(solid[sole])/4)))
+        start = round(.48*h)
+        x = np.arange(span, w-span)
+        x = x[offset[x] < span]
+        ink = rgb[start:, x].mean(2)
+        line = np.zeros_like(ink, bool)
+        # The shins may be only half as wide as the soles.
+        for step in (span, span//2):
+            a, b = (rgb[start:, col].astype(np.int16) for col in (x-step, x+step))
+            edge = np.minimum(a.mean(2), b.mean(2)) - ink
+            flank = solid[start:, x-step] & solid[start:, x+step]
+            line |= flank & (edge > 30) & (abs(a-b).mean(2) < edge)
+        line &= solid[start:, x]
+        # Require the stroke to reach the sole band to exclude clothing patterns.
+        strokes = np.flatnonzero(line[sole-start:].any(0))
+        if not len(strokes):
+            return None
+        # A horizontal cuff can interrupt the vertical stroke at the ankle.
+        kernel = np.ones((round(.032*h) | 1, 1), np.uint8)
+        joined = cv2.morphologyEx(line.astype(np.uint8), cv2.MORPH_CLOSE, kernel)
+        candidates = []
+        for j in strokes:
+            rows = np.flatnonzero(joined[:, j])
+            last = rows[-1]
+            starts = rows[np.diff(rows, prepend=-2) > 1]
+            first = starts[-1]
+            if last-first <= span:
+                continue
+            coverage = line[first:last+1, j].mean()
+            if coverage >= .8:
+                candidates.append((coverage*(last-first) - .5*offset[x[j]], first))
+        # A seam cut off by the search window has no observed root.
+        first = max(candidates, default=(0, 0))[1]
+        return float((start+first)/h) if first else None
     score = support+np.minimum(depth, .19*h)-.5*offset
     pivot = np.argmax(np.where(gap, score, -np.inf))
     middle = gap & (abs(np.arange(w)-pivot) <= .025*h)
@@ -135,8 +173,8 @@ def compact_outline(reference, proportions=None):
     figure = _figure(reference, None)
     if figure is None:
         return None
-    _, mask = figure
-    base = _compact_base(mask)
+    rgb, mask = figure
+    base = _compact_base(mask, rgb)
     if base is None and not proportions:
         return None
     shoulder, end, reach = proportions or (.55*base, base, .32*base)
@@ -146,9 +184,9 @@ def compact_outline(reference, proportions=None):
     return base, (shoulder, end, reach), float(np.percentile(width, 80)), float(radius)
 
 
-def _compact(solid, pieces):
+def _compact(solid, pieces, rgb=None):
     h = len(solid)
-    base = _compact_base(solid)
+    base = _compact_base(solid, rgb)
     if base is None:
         return None
     # The leg and arm cutouts share a drawing scale. Use the same hidden
@@ -454,7 +492,7 @@ def estimate(reference, sheet, layout, compact, character=None, *, lined=False):
     standing = colours = None
     if compact:
         figure = _figure(reference, None)
-        values = _compact(figure[1], pieces) if figure is not None else None
+        values = _compact(figure[1], pieces, figure[0]) if figure is not None else None
         if values is None:
             return [.36, .82, .28], 'template', None, None
         source = 'reference'

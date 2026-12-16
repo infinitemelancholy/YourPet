@@ -371,6 +371,27 @@ class ChatArtworkTest(unittest.TestCase):
         body[155:, 72:88] = False
         self.assertAlmostEqual(_compact(body, pieces)[1], .775)
 
+    def test_touching_boot_seam_reaches_the_soles(self):
+        y, x = np.ogrid[:300, :220]
+        solid = (y < 243) | (abs(x-110) < 60)
+        pixels = np.full((300, 220, 3), (253, 184, 58), np.uint8)
+        pixels[206:269, 108:113] = (42, 17, 32)
+        self.assertIsNone(_compact_base(solid, pixels))
+        pixels[206:243] = (10, 80, 91)
+        pixels[269:, 108:113] = (42, 17, 32)
+        pixels[266:269] = (42, 17, 32)
+        self.assertAlmostEqual(_compact_base(solid, pixels), .81, delta=.01)
+
+    def test_narrow_legs_above_touching_shoes(self):
+        y, x = np.ogrid[:400, :220]
+        solid = (y < 315) | (abs(x-110) <= 13) | (y >= 362)
+        pixels = np.full((400, 220, 3), (55, 159, 215), np.uint8)
+        pixels[315:, 106:115] = 0
+        pixels[362:370] = 0
+        self.assertAlmostEqual(_compact_base(solid, pixels), 315/400)
+        pixels[:315, 106:115] = 0
+        self.assertIsNone(_compact_base(solid, pixels))
+
     def test_floor_gap_ignores_an_armhole_and_a_round_backdrop(self):
         from petgen.chat import run
 
