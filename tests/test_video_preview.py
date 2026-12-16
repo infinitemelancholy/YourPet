@@ -8,7 +8,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/yourpet/scripts'))
-from petgen.video_preview import _audio_track, _mux_audio, _source_audio_clock, _LOSSLESS_RGBA_OUTPUT, VP9_OUTPUT
+from petgen.video_preview import _audio_track, _mux_audio, _source_audio_clock, _LOSSLESS_RGBA_OUTPUT
+from petgen.webm_alpha import PNG_PIPE, VP9_OUTPUT
 
 
 class VideoPreviewTest(unittest.TestCase):
@@ -44,7 +45,7 @@ class VideoPreviewTest(unittest.TestCase):
                 [ffmpeg, '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-video_size', '4x4',
                  '-framerate', '60', '-i', '-', '-f', 'image2pipe', '-c:v', 'png', '-'],
                 input=rgba)
-            subprocess.run([ffmpeg, '-v', 'error', '-f', 'image2pipe', '-framerate', '60', '-i', '-',
+            subprocess.run([ffmpeg, '-v', 'error', *PNG_PIPE, '60', '-i', '-',
                             '-an', *VP9_OUTPUT, *_LOSSLESS_RGBA_OUTPUT, output], input=pngs, check=True)
             decoded = subprocess.check_output(
                 [ffmpeg, '-v', 'error', '-c:v', 'libvpx-vp9', '-i', output,

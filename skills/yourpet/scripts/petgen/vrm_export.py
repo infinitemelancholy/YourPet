@@ -16,7 +16,7 @@ from urllib.parse import urlencode, urlsplit
 from .local_preview import PreviewHandler, _browser_path, _stop, preview_server
 from .project import sha256
 from .vrm_library import motion_for, verify
-from .webm_alpha import ALPHA_VIDEO_FILTER, LOSSLESS_PLANE, VP9_OUTPUT, mux_lossless_alpha
+from .webm_alpha import ALPHA_VIDEO_FILTER, LOSSLESS_PLANE, PNG_PIPE, VP9_OUTPUT, mux_lossless_alpha
 from .windows_paths import makedirs, native, read_text, replace, resolve
 
 
@@ -210,7 +210,7 @@ def export_video(library, revision, outfit, action, output, width=1920, height=1
         frame_color = Path(workspace) / 'color.webm'
         frame_alpha = Path(workspace) / 'alpha.webm'
         partial = Path(workspace) / 'capture.webm'
-        encoding = [ffmpeg, '-v', 'error', '-nostdin', '-f', 'image2pipe', '-framerate', str(fps), '-i', '-',
+        encoding = [ffmpeg, '-v', 'error', '-nostdin', *PNG_PIPE, str(fps), '-i', '-',
                     '-filter_complex', ALPHA_VIDEO_FILTER,
                     '-map', '[packed]', '-an', *VP9_OUTPUT, '-pix_fmt', 'yuva420p', '-crf', '13', native(frame_color),
                     '-map', '[plane]', '-an', *VP9_OUTPUT, *LOSSLESS_PLANE, native(frame_alpha)]

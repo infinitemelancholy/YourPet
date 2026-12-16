@@ -27,8 +27,11 @@ _ADDITIONAL = 0xA5
 _CRC = 0xBF
 # FFmpeg regenerates SeekHead and Cues after additions change block offsets.
 _DROP_INDEX = {0x114D9B74, 0x1C53BB6B, _CRC}
+# Capture supplies complete PNGs one at a time. Limit the input queue and
+# disable VP9 lookahead so closing the pipe only drains the last frames.
+PNG_PIPE = ('-threads', '2', '-filter_complex_threads', '1', '-f', 'image2pipe', '-framerate')
 VP9_OUTPUT = ('-c:v', 'libvpx-vp9', '-b:v', '0', '-deadline', 'good', '-cpu-used', '5',
-              '-row-mt', '1', '-auto-alt-ref', '0', '-g', '60')
+              '-row-mt', '1', '-auto-alt-ref', '0', '-lag-in-frames', '0', '-g', '60')
 LOSSLESS_PLANE = ('-pix_fmt', 'yuv420p', '-lossless', '1', '-color_range', 'pc')
 
 

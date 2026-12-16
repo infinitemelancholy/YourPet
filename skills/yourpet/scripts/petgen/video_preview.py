@@ -15,7 +15,8 @@ from urllib.parse import urlencode, urlsplit
 from .deployment import _build
 from .local_preview import PreviewHandler, preview_server, _browser_path, _stop
 from .project import sha256
-from .webm_alpha import ALPHA_VIDEO_FILTER as _ALPHA_VIDEO_FILTER, LOSSLESS_PLANE, VP9_OUTPUT, mux_lossless_alpha
+from .webm_alpha import ALPHA_VIDEO_FILTER as _ALPHA_VIDEO_FILTER
+from .webm_alpha import LOSSLESS_PLANE, PNG_PIPE, VP9_OUTPUT, mux_lossless_alpha
 from .windows_paths import is_file, makedirs, native, read_text, replace, resolve
 
 FPS = 60
@@ -287,7 +288,7 @@ def render_video(directory, revision, output, *, action_id='idle', outfit_id=Non
          TemporaryDirectory(prefix='petgen-video-browser-', ignore_cleanup_errors=True) as profile, \
          TemporaryFile() as errors, preview_server(target, handler=VideoHandler) as server:
         partial = Path(workspace)/('capture'+extension)
-        encoding = [ffmpeg, '-v', 'error', '-nostdin', '-f', 'image2pipe', '-framerate', str(FPS), '-i', '-']
+        encoding = [ffmpeg, '-v', 'error', '-nostdin', *PNG_PIPE, str(FPS), '-i', '-']
         if lossless_rgba:
             encoding += ['-an', *VP9_OUTPUT, *_LOSSLESS_RGBA_OUTPUT, native(partial)]
         elif alpha:
