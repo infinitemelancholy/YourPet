@@ -146,7 +146,11 @@ def eyelids(tile, landmarks):
         # Reconstruct the temple behind protruding outer lashes. Follow
         # the side lock from the cheek, keeping its ink edge continuous.
         rim = (x>.86) & (x<1.44) & (dist>81.) & ~white
-        low = rim & (y>.66) & (y<.95)
+        # Only extend colour along an edge that crosses the temple.
+        # A separate patch of blush below the eye is not a side lock.
+        high = rim & (y<-.80) & (y>-1.06)
+        groups, _ = label(rim & (abs(y)<1.06), structure=np.ones((3,3)))
+        low = rim & (y>.66) & (y<.95) & np.isin(groups, groups[high])
         if low.any():
             # Interpolate in the eye's frame, including tilted faces.
             # A straight vertical fill can cut off a curved frame or curl.
@@ -157,9 +161,8 @@ def eyelids(tile, landmarks):
             lower = anchors[np.unique(row_id[low])]
             if len(lower)>=.16*h:
                 below = np.median(lower)
-                high = rim & (y<-.80) & (y>-1.06)
                 upper = anchors[np.unique(row_id[high])]
-                above = np.clip(np.median(upper),below-.26,below+.13) if len(upper) else below
+                above = np.clip(np.median(upper),below-.26,below+.13)
                 t = np.clip((y+.91)/1.58,0.,1.)
                 curve = (1.-t)*above+t*below+4*t*(1.-t)*(.06+.30*max(0.,below-above))
                 across = x-curve

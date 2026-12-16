@@ -5,6 +5,47 @@ import numpy as np
 from PIL import Image
 
 
+def _compact_face(gray, solid):
+    """Find two inked eyes and an independent mouth inside the same face."""
+    h, w = gray.shape
+    best = 0.
+    result = None
+    # A dark iris and a fine lip can join the surrounding colours at
+    # different thresholds. Score complete triples before choosing either.
+    for level in (64, 96, 128, 160):
+        _, _, stats, _ = cv2.connectedComponentsWithStats((gray < level).astype(np.uint8))
+        features = []
+        for x, y, width, height, area in stats[1:].tolist():
+            cx, cy = x+(width-1)/2, y+(height-1)/2
+            if (.15*w < cx < .85*w and cy < .74*h and .02*w <= width <= .25*w
+                    and height < .30*w and area > .0006*w*w):
+                features.append((cx, cy, width, height, area))
+        eyes = [p for p in features if .48 < p[2]/p[3] < 1.7 and p[4] > .33*p[2]*p[3]]
+        # Prefer the largest matching irises over glints, freckles or buttons.
+        for lx, ly, lw, lh, la in eyes:
+            for rx, ry, rw, rh, ra in eyes:
+                span = rx-lx
+                if not .18*w <= span <= .55*w or abs(ry-ly) > .08*span:
+                    continue
+                x, y = (lx+rx)/2, (ly+ry)/2
+                if abs(x-.5*w) > .09*w or y > .60*h:
+                    continue
+                if (min(la, ra) < .65*max(la, ra) or min(lw, rw) < .14*span
+                        or max(lw, rw) > .72*span or max(lh, rh) > .75*span):
+                    continue
+                if not solid[round(y), round(x)] or gray[round(y), round(x)] < level:
+                    continue
+                for mx, my, mw, mh, area in features:
+                    if (abs(mx-x) > .12*span or not .14*span < my-y < .75*span
+                            or not .1*span < mw < .65*span or mh > 1.1*mw):
+                        continue
+                    score = min(la, ra)*min(1., area/(.03*span**2))
+                    if score > best:
+                        best = score
+                        result = [round(v) for v in (lx, ly, rx, ry, mx, my, (lw+rw)/4, (lh+rh)/4, mw/2+1)]
+    return result
+
+
 def locate(recipe, compact):
     name = 'body' if compact else 'head'
     crop = next(part['crop'] for part in recipe['parts'] if part['id'] == name)
@@ -13,6 +54,10 @@ def locate(recipe, compact):
     gray = cv2.cvtColor(rgba, cv2.COLOR_RGBA2GRAY).astype(np.float32)
     solid = rgba[:, :, 3] >= 128
     gray[~solid] = 255
+    if compact:
+        face = _compact_face(gray, solid)
+        if face:
+            return face
     h, w = gray.shape
 
     # Compare two dark regions with both the bridge and the cheeks. Hair,

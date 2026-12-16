@@ -314,6 +314,10 @@ class ChatArtworkTest(unittest.TestCase):
                     head[93:97,cx-6:cx+7,:3] = (255,251,249)
                     head[97:99,cx-6:cx+7,:3] = (56,30,33)
                     head[33:37,cx-17:cx+17,:3] = (36,28,51)
+                    # A separate blush patch below the outer lashes should
+                    # never be stretched across the closed eyelid.
+                    outer = cx-33 if cx<112 else cx+33
+                    head[89:103,outer-7:outer+8,:3] = (227,44,106)
                     fold = (abs(y-(50+9.*offset**2))<1.3) & (abs(offset)<.73)
                     head[fold,:3] = np.array(skin)-55
                 field = eyelids(head,[70,74,154,74,112,115,28,22,14])[:,:224]
@@ -322,6 +326,8 @@ class ChatArtworkTest(unittest.TestCase):
                     self.assertGreater(field[74,cx,3],230)
                     self.assertGreater(field[98,cx,3],230)
                     np.testing.assert_allclose(field[50,cx,:3],skin,atol=5)
+                    at = cx-28 if cx<112 else cx+28
+                    np.testing.assert_allclose(field[74,at,:3],skin,atol=6)
                     self.assertEqual(field[35,cx,3],0)
                 self.assertEqual(field[66,112,3],0)
 
@@ -426,8 +432,8 @@ class ChatArtworkTest(unittest.TestCase):
     def test_face_is_local_to_the_registered_surface_and_requires_a_lip(self):
         with TemporaryDirectory() as tmp:
             path = Path(tmp)/'sheet.png'
-            for name, height, y in [('head', 240, 152), ('body', 480, 54)]:
-                with self.subTest(surface=name):
+            for name, height, y in [('head', 240, 152), ('body', 480, 54), ('body', 480, 232)]:
+                with self.subTest(surface=name, y=y):
                     crop = [64, 20, 304, height+20]
                     recipe = dict(front=path, parts=[dict(id=name, crop=crop)])
                     sheet = np.zeros((height+50, 384, 4), dtype=np.uint8)
