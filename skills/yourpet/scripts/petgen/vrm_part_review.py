@@ -60,6 +60,36 @@ OPEN_PLAYER = """async (outfit) => {
   if (!slots.length) throw new Error('This VRM contains no renderable mesh material slots');
   window.reviewMeshes = meshes;
   window.reviewSlots = slots;
+  // As in the renderer, share a palette across all vertices of a pose.
+  // Keep full CPU precision for the triangle tests. An offline IK pass
+  // can change the pose several times between two actual draws.
+  const palettes = new Map();
+  for (const {mesh} of meshes) {
+    if (!mesh.isSkinnedMesh || palettes.has(mesh.skeleton)) continue;
+    palettes.set(mesh.skeleton, mesh.skeleton.bones.map(() => mesh.matrixWorld.clone()));
+  }
+  const bindPoint = root.position.clone(), transformed = bindPoint.clone();
+  function worldVertex(mesh, i, out) {
+    const {attributes, morphAttributes} = mesh.geometry;
+    if (morphAttributes.position) return mesh.getVertexPosition(i,out).applyMatrix4(mesh.matrixWorld);
+    const {position, skinWeight, skinIndex} = attributes;
+    bindPoint.fromBufferAttribute(position,i).applyMatrix4(mesh.bindMatrix);
+    const matrices = palettes.get(mesh.skeleton);
+    out.setScalar(0);
+    for (let j=0; j<4; j++) {
+      const weight = skinWeight.getComponent(i,j);
+      if (!weight) continue;
+      const bone = skinIndex.getComponent(i,j);
+      out.addScaledVector(transformed.copy(bindPoint).applyMatrix4(matrices[bone]),weight);
+    }
+    return out.applyMatrix4(mesh.bindMatrixInverse).applyMatrix4(mesh.matrixWorld);
+  }
+  window.reviewSkin = () => {
+    for (const [{bones,boneInverses},matrices] of palettes) {
+      for (let i=0; i<bones.length; i++) matrices[i].multiplyMatrices(bones[i].matrixWorld,boneInverses[i]);
+    }
+    return worldVertex;
+  };
   // Map the same painted eye centres for motion fitting and playback review.
   // The face can be on a separate head or on a continuous torso.
   window.reviewEyeLevel = face => {

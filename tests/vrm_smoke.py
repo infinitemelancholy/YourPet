@@ -173,12 +173,61 @@ def check_foot_contact(base):
           for (let i=0; i<=32; i++) {
             hip.rotation.z = -i/100
             const [row] = await reviewHands({start:0, times:[0]})
+            if (i===0 || i===32) {
+              const world = reviewSkin()
+              for (const {mesh} of reviewMeshes) {
+                if (!mesh.isSkinnedMesh) continue
+                const a=mesh.position.clone(), b=a.clone()
+                for (const j of new Set(mesh.geometry.index.array)) {
+                  mesh.getVertexPosition(j,a).applyMatrix4(mesh.matrixWorld)
+                  if (world(mesh,j,b).distanceTo(a)>1e-9)
+                    throw new Error('Review surface differs from the skinned mesh')
+                }
+              }
+            }
             contacts.push(row.slice(6,8))
           }
           return contacts
         }""")
         assert samples[0] == [0, False], samples[0]
         assert any(0 < overlap < .2 and hit for overlap, hit in samples), samples
+
+
+def check_raised_knee(root):
+    """Re-project the same moving panel at two refresh intervals."""
+    from petgen.sheet_model import register
+    from petgen.vrm_library import build
+    from petgen.vrm_part_review import OPEN_PLAYER, _review_page
+
+    sheet = np.zeros((240, 480, 4), np.uint8)
+    for x in (60, 180, 300, 420):
+        for y in range(6, 114):
+            r = 35 if x < 240 else 22 + y//5
+            sheet[y, x-r:x+r] = [30, 115, 165, 255]
+        sheet[126:234, x-10:x+10] = [120, 50, 80, 255]
+    image, parts, model = root/'atlas.png', root/'atlas.json', root/'lined.vrm'
+    Image.fromarray(sheet).save(image)
+    register(image, parts)
+    pet('image-model', '--parts', parts, '--output', model)
+    release = build(root/'library', [('test', model)], [])
+    with _review_page(Path(release['path'])) as page:
+        page.evaluate(OPEN_PLAYER, 'test')
+        change, drift = page.evaluate("""() => {
+          const {vrm, drape} = reviewPlayer.active
+          const panel = reviewSlots.find(s => s.material.name === 'outfit front').mesh
+          const sample = dt => {
+            drape.update(dt)
+            return panel.geometry.attributes.position.array.slice()
+          }
+          const distance = (a,b) => a.reduce((d,x,i)=>Math.max(d,Math.abs(x-b[i])),0)
+          const rest = sample(1/60)
+          vrm.humanoid.getNormalizedBoneNode('leftUpperLeg').rotation.x = -1.45
+          vrm.humanoid.getNormalizedBoneNode('leftLowerLeg').rotation.x = 1.45
+          vrm.update(0)
+          const raised = sample(1/60)
+          return [distance(raised,rest), distance(raised,sample(1/30))]
+        }""")
+    assert change > .01 and drift < 1e-6, (change, drift)
 
 
 def check_sleeve_fit(root, recipe, frames):
@@ -363,6 +412,7 @@ def run(root):
     assert masks.any(axis=(1, 2)).all() and not masks.all(axis=(1, 2)).any()
     assert np.any(masks[0] != masks[5]), 'No visible motion in the rendered alpha channel'
     check_sleeve_fit(root, recipe, frames)
+    check_raised_knee(root)
     print(release['revision'], video['frames'], 'frames with moving silhouette')
 
 

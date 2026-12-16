@@ -163,7 +163,8 @@ async facePoints => {
     return box.copy(refit(children[0])).union(refit(children[1]))
   }
   function skin() {
-    for (const [mesh,i,p] of vertices) mesh.getVertexPosition(i,p).applyMatrix4(mesh.matrixWorld)
+    const world = reviewSkin()
+    for (const [mesh,i,p] of vertices) world(mesh,i,p)
   }
   skin()
   for (const part of parts) {

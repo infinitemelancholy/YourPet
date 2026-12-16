@@ -32,7 +32,7 @@ export function hemCage(radius: number, depth: number, waist: number, drop: numb
   const direction = new Vector3()
   const offsets = rest.map(()=>new Vector3())
 
-  function solve(dt: number, dx: number, dz: number, yaw: number, legs: Thigh[]) {
+  function solve(dx: number, dz: number, yaw: number, legs: Thigh[]) {
     const c = Math.cos(yaw), s = Math.sin(yaw)
     const flare = Math.abs(yaw)*.21
     for (let i=0; i<COUNT; i++) {
@@ -45,7 +45,9 @@ export function hemCage(radius: number, depth: number, waist: number, drop: numb
         -drop+.18*drop*lift+radius*flare+.45*(dx*dx+dz*dz)/drop,
         (c*z-s*x)*spread+dz)
     }
-    const h = dt>0 ? Math.min(1/30,dt) : 1/60
+    // This is a fresh pose projection, not an integration step. Use the
+    // material's reference interval even on skipped or subdivided frames.
+    const h = 1/60
     for (const link of links) link.lambda = 0
     for (let pass=0; pass<5; pass++) {
       for (const link of links) {

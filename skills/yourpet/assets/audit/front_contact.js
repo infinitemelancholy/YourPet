@@ -9,6 +9,7 @@ clearance => {
   const sides = ['left', 'right']
   const arms = sides.map(s => ['UpperArm','LowerArm','Hand'].map(k => bone(s+k)))
   player.scene.updateMatrixWorld(true)
+  const world = reviewSkin()
   const groups = new Map()
   for (const k of ['hips','spine','chest','upperChest','neck','leftShoulder','rightShoulder','head','leftHand','rightHand']) {
     const b = h.getRawBoneNode(k)
@@ -28,13 +29,13 @@ clearance => {
     const indices = mesh.geometry.attributes.skinIndex, weights = mesh.geometry.attributes.skinWeight
     const role = mesh.skeleton.bones.map(b=>groups.get(b))
     const vertices = mesh.geometry.index?.array || Array.from({length:indices.count}, (_,i)=>i)
-    for (const i of vertices) {
+    for (const i of new Set(vertices)) {
       let strength = 0, owner
       for (let j=0;j<4;j++) {
         const weight = weights.getComponent(i,j)
         if (weight > strength) { strength = weight; owner=indices.getComponent(i,j) }
       }
-      const p = mesh.getVertexPosition(i,point).applyMatrix4(mesh.matrixWorld)
+      const p = world(mesh,i,point)
       // Keep one vertex per rest cell and dominant bone, including loose
       // hair, shoes and sleeves that do not participate in the hand solve.
       const cell = [p.x,p.y,p.z].map(x=>Math.round(x*80/height)).join(',')
@@ -68,8 +69,7 @@ clearance => {
   })
   const tips = arms.map(([,,hand],side)=>{
     const wrist = position(hand)
-    const cloud = surfaces[side+2].map(([mesh,i])=>mesh.getVertexPosition(i,point.clone())
-        .applyMatrix4(mesh.matrixWorld).sub(wrist))
+    const cloud = surfaces[side+2].map(([mesh,i])=>world(mesh,i,point.clone()).sub(wrist))
     cloud.sort((a,b)=>b.lengthSq()-a.lengthSq())
     return cloud.slice(0,Math.ceil(cloud.length*.1)).reduce((a,b)=>a.add(b),point.clone().setScalar(0))
         .normalize().applyQuaternion(rotation(hand).invert())
@@ -82,11 +82,12 @@ clearance => {
     return x<2 || x>=n-2 || y<2 || y>=n-2 ? -1 : x+n*y
   }
   function measure(){
+    reviewSkin()
     axes.copy(chest.matrixWorld).invert()
     depth.fill(-Infinity)
     for (const cloud of surfaces.slice(0,2)) {
       for (const [mesh,i] of cloud) {
-        const p=mesh.getVertexPosition(i,point).applyMatrix4(mesh.matrixWorld).applyMatrix4(axes)
+        const p=world(mesh,i,point).applyMatrix4(axes)
         const k=index(p)
         if (k>=0 && p.z>depth[k]) depth[k]=p.z
       }
@@ -96,7 +97,7 @@ clearance => {
       let delta = 0
       const cloud=surfaces[side+2]
       for (const [mesh,i] of cloud) {
-        const p=mesh.getVertexPosition(i,point).applyMatrix4(mesh.matrixWorld).applyMatrix4(axes)
+        const p=world(mesh,i,point).applyMatrix4(axes)
         const k=index(p)
         if (k<0) continue
         let front=-Infinity
@@ -137,10 +138,11 @@ clearance => {
   // Only widen the envelope on a side that failed triangle-level review.
   const margin = sides.map((_,i)=>size*(clearance?.headContacts?.[i] ? 1.3 : .55))
   function measureContours() {
+    reviewSkin()
     axes.copy(chest.matrixWorld).invert()
     head.fill(-Infinity)
     for (const [mesh,i] of surfaces[1]) {
-      const p = mesh.getVertexPosition(i,point).applyMatrix4(mesh.matrixWorld).applyMatrix4(axes)
+      const p = world(mesh,i,point).applyMatrix4(axes)
       // Back hair can hang past the waist. Only the forward surface
       // participates in a reach across the face.
       if (p.z<=0) continue
@@ -148,7 +150,7 @@ clearance => {
     }
     torso.fill(-Infinity)
     for (const [mesh,i] of surfaces[0]) {
-      const p = mesh.getVertexPosition(i,point).applyMatrix4(mesh.matrixWorld).applyMatrix4(axes)
+      const p = world(mesh,i,point).applyMatrix4(axes)
       const row = Math.floor(p.y/step + rows*.5)
       if (row<0 || row>=rows) continue
       for (let j=0; j<stride; j++) {
@@ -442,6 +444,7 @@ clearance => {
   // A length correction can take a tilted cuff through the face again.
   // Check the posed sleeve and fingers against the head. A broad,
   // fingerless palm can also fold back into the torso at full reach.
+  const maxTurn = .2
   function clearSurface([upper,lower,hand],side) {
     const shoulder = position(upper), elbow = position(lower), wrist = position(hand)
     axes.copy(chest.matrixWorld).invert()
@@ -450,7 +453,7 @@ clearance => {
     const lever = point.clone(), local = point.clone()
     for (const key of [4+side,2+side]) {
       for (const [mesh,i] of surfaces[key]) {
-        const p = mesh.getVertexPosition(i,point).applyMatrix4(mesh.matrixWorld)
+        const p = world(mesh,i,point)
         local.copy(p).applyMatrix4(axes)
         if (local.z<=0) continue
         let gap = Infinity, plane
@@ -459,7 +462,9 @@ clearance => {
           if (distance<gap) { gap=distance; plane=headNormals[j] }
           if (gap<=depth) break
         }
-        if (integrated) {
+        // A flared skirt can still catch the fingertips when the forearm
+        // clears it. Check the posed palm after the final wrist rotation.
+        if (integrated || key<4) {
           const row = Math.floor(local.y/step+rows*.5)
           const sign = Math.sign(local.x)
           let penetration = Infinity, flank
@@ -483,7 +488,7 @@ clearance => {
         }
       }
     }
-    if (!normal) return false
+    if (!normal || depth < size/64) return false
     // Two angular derivatives of the separating distance. A rigid palm
     // follows its wrist while a point on the sleeve rotates about the elbow.
     const n = normal.clone().transformDirection(chest.matrixWorld)
@@ -493,7 +498,7 @@ clearance => {
     const fixed = rotation(hand)
     const targets = [upper,lower].map((bone,i)=>{
       const delta = i===0 ? a : b
-      const angle = Math.min(.2,delta.length()*amount)
+      const angle = Math.min(maxTurn,delta.length()*amount)
       return bone.quaternion.clone().setFromAxisAngle(delta.normalize(),angle).multiply(rotation(bone))
     })
     for (const [bone,q] of [[upper,targets[0]],[lower,targets[1]],[hand,fixed]]) {
@@ -509,15 +514,24 @@ clearance => {
     // stationary centre used for idle. A yaw cannot exceed the XZ radius.
     vrm.humanoid.update()
     player.scene.updateMatrixWorld(true)
+    reviewSkin()
     if (bands) {
-      for (let pass=0; pass<5; pass++) {
-        if (!arms.map(clearSurface).some(Boolean)) break
+      // A cuff can start deep inside a large head. The angular step is
+      // bounded, so keep solving each arm until its own surface clears.
+      // A half-turn of full steps bounds work on an unreachable pose.
+      const active = [true, true]
+      for (let pass=0; pass*maxTurn<Math.PI; pass++) {
+        for (let i=0; i<arms.length; i++) {
+          if (active[i]) active[i] = clearSurface(arms[i],i)
+        }
+        if (!active.some(Boolean)) break
         vrm.humanoid.update()
         player.scene.updateMatrixWorld(true)
+        reviewSkin()
       }
     }
     for (const [mesh,j] of silhouette.values()) {
-      const p = mesh.getVertexPosition(j,point).applyMatrix4(mesh.matrixWorld).sub(center)
+      const p = world(mesh,j,point).sub(center)
       halfWidthSq = Math.max(halfWidthSq,p.x*p.x+p.z*p.z)
       halfHeight = Math.max(halfHeight,Math.abs(p.y))
     }

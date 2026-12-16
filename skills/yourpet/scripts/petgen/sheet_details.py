@@ -125,7 +125,15 @@ def surface_groups(region, spec, name, landmarks, scale):
             yield names[k], np.flatnonzero(finger==k), None
         return
     if spec is None:
-        yield name, np.arange(len(faces)), None
+        # Lining is a structural part of the garment, even without painted
+        # detail groups. Its material also identifies the panel for draping.
+        indices = np.arange(len(faces))
+        if 'hem_return' in region:
+            lining = region['hem_return']
+            yield name, indices[:lining.start], None
+            yield name+'.lining', indices[lining], None
+        else:
+            yield name, indices, None
         return
     names,owner,_ = spec
     size = np.array(owner.shape[::-1])
