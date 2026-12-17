@@ -1,5 +1,6 @@
 """Build a pet from character views and a video. Codex supplies intermediate art locally."""
 from collections import Counter
+from hashlib import sha256
 import json
 from math import hypot
 from pathlib import Path
@@ -141,8 +142,8 @@ def _front_fit(image, body, proportions, source):
                 skeleton=dict(height=1000, chin=chin, joints=humanoid_skeleton(chin, standing)))
 
 
-def run(image, video=None, *, back=None, side=None, outer=None, region=None, rear_attachment=None, workspace=None, sheet=None,
-        profiles=None, body=None, face=None, expressions=None,
+def run(image, video=None, *, back=None, side=None, details=(), outer=None, region=None, rear_attachment=None,
+        workspace=None, sheet=None, profiles=None, body=None, face=None, expressions=None,
         proportions=None, actor=None, selection=None, outfit_of=None, rig_of=None):
     from .motion_reference import analyze_project_motion
     from . import wardrobe
@@ -150,22 +151,32 @@ def run(image, video=None, *, back=None, side=None, outer=None, region=None, rea
     image_id = project.sha256(image)
     supplied = {k: v for k, v in [('back', back), ('side', side), ('outer', outer), ('region', region)] if v}
     if rear_attachment:
-        if not back or not side or body == 'compact':
-            raise ValueError('--rear-attachment requires --back and --side on a humanoid outfit')
         supplied['attachment'] = rear_attachment
     angles = {k: project.sha256(v) for k, v in supplied.items()}
     if angles.get('back') == image_id:
         raise ValueError('Use a separate rear view of the same character and outfit for --back')
+    # Close-ups inform the artwork. Only the full views measure body shape.
+    # Reordering a set of attachments must find the same design.
+    extra = {project.sha256(path): path for path in details}
+    for digest in (image_id, *angles.values()):
+        extra.pop(digest, None)
+    for digest in sorted(extra):
+        role = 'detail-'+digest[:16]
+        supplied[role] = extra[digest]
+        angles[role] = digest
     if video is None:
         if any((outfit_of, rig_of, actor, selection, sheet, profiles, expressions, face, outer, region, rear_attachment)):
-            raise ValueError('The front-only pass takes character views, body type and proportions. Add --video for production options.')
+            raise ValueError('Use character views, body type and proportions here. Add --video for production options.')
         body = body or 'humanoid'
         fit = _front_fit(image, body, proportions, 'explicit' if proportions else None)
         required = ['video'] if back else ['back', 'video']
-        return dict(status='needs_'+required[0], required=required, imageSha256=image_id, body=body, **fit)
+        views = {k: str(Path(path).resolve()) for k, path in dict(front=image, **supplied).items()}
+        return dict(status='needs_'+required[0], required=required, imageSha256=image_id, body=body, views=views, **fit)
     video_id = project.sha256(video)
     key = image_id[:16] + '-' + video_id[:16]
-    key += ''.join('-'+k[0]+v[:16] for k, v in angles.items())
+    key += ''.join('-'+k[0]+v[:16] for k, v in angles.items() if not k.startswith('detail-'))
+    if extra:
+        key += '-d'+sha256(''.join(sorted(extra)).encode()).hexdigest()[:16]
     base = wardrobe.character(outfit_of) if outfit_of else None
     template = wardrobe.rig_template(rig_of) if rig_of else None
     if base:
@@ -198,19 +209,16 @@ def run(image, video=None, *, back=None, side=None, outer=None, region=None, rea
                 raise ValueError('An outfit inherits the humanoid body, face and expressions from its character')
             if proportions and proportions[::2] != fixed['proportions'][::2]:
                 raise ValueError('An outfit can change only the hem in --proportions')
-        views = saved.get('sourceViews', {})
+        views = saved.get('pendingViews', saved.get('sourceViews', {})).copy()
         refs = {r['id']: r for r in doc['references']}
-        if views:
-            stored = {k: refs[v]['sha256'] for k, v in views.items()}
-            if angles and angles != stored:
-                raise ValueError('These character views belong in a new workspace')
-            angles = stored
-        elif angles and saved:
-            raise ValueError('Choose a fresh workspace when adding character views')
-        # A manually supplied, reviewed atlas already contains its rear views.
-        # Never commission a new rear painting from just a front or profile.
-        if 'back' not in angles and ('outer' in angles or 'region' in angles or not (sheet or saved.get('sheet'))):
-            return dict(status='needs_back', required=['back'])
+        roles = angles.keys() | views.keys()
+        if 'attachment' in roles and (not {'side', 'back'} <= roles or (body or saved.get('body')) == 'compact'):
+            raise ValueError('--rear-attachment requires --back and --side on a humanoid outfit')
+        if {'region', 'outer'} <= roles:
+            raise ValueError('Choose one source for the outer layer')
+        for name in angles.keys() & views.keys():
+            if angles[name] != refs[views[name]]['sha256']:
+                raise ValueError('Choose a new workspace to replace an existing character view')
         for kind, digest in (('character', image_id), ('motion', video_id)):
             if any(r['role'] == kind and r['origin'] in ('uploaded', 'linked')
                    and r['id'] not in views.values() and r['sha256'] != digest
@@ -219,23 +227,34 @@ def run(image, video=None, *, back=None, side=None, outer=None, region=None, rea
         art = project.import_reference(root, image, role='character')
         clip = project.import_reference(root, video, role='motion')
         context = dict(workspace=str(root), image=str(root/art['path']), video=str(root/clip['path']))
-        if supplied and not views:
-            for angle, path in supplied.items():
-                descriptor = angle in ('region', 'attachment')
-                view = project.import_reference(root, path, role='descriptor' if descriptor else 'character')
-                views[angle] = view['id']
-                refs[view['id']] = view
+        for angle, path in supplied.items():
+            if angle in views:
+                continue
+            descriptor = angle in ('region', 'attachment')
+            view = project.import_reference(root, path, role='descriptor' if descriptor else 'character')
+            views[angle] = view['id']
+            refs[view['id']] = view
         sources = list(dict.fromkeys([art['id'], *views.values()]))
+        if base and not identity:
+            identity = wardrobe.freeze(root, base)
+        # Keep the previous render and its source list intact while a
+        # supplemented set of views awaits matching artwork.
+        matching_sheet = saved.get('sheet') and views == saved.get('sourceViews', {})
+        if saved.get('sheet') and not matching_sheet:
+            project.write_json(settings, dict(saved, pendingViews=views))
+        elif not saved.get('sheet') and (views or identity or rig):
+            project.write_json(settings, dict(sourceViews=views, identity=identity, rig=rig,
+                                              body=body or saved.get('body', 'humanoid')))
+        # A reviewed sheet can already contain the back. An earlier sheet
+        # made without the new references cannot substitute for that view.
+        if 'back' not in views and ('outer' in views or 'region' in views or not (sheet or matching_sheet)):
+            return dict(status='needs_back', required=['back'])
         context['views'] = dict(front=context['image'], **{k: str(root/refs[v]['path']) for k, v in views.items()})
         if 'region' in views:
             context['outerRegion'] = json.loads(Path(context['views'].pop('region')).read_bytes())
             context['views']['outer'] = context['views']['back']
         if 'attachment' in views:
             context['rearAttachment'] = json.loads(Path(context['views'].pop('attachment')).read_bytes())
-        if base and not identity:
-            identity = wardrobe.freeze(root, base)
-        if not saved and (views or identity or rig):
-            project.write_json(settings, dict(sourceViews=views, identity=identity, rig=rig))
         if rig:
             context['rigRevision'] = rig['revision']
         if identity:
@@ -287,10 +306,12 @@ def run(image, video=None, *, back=None, side=None, outer=None, region=None, rea
         if sheet:
             texture = project.import_reference(root, sheet, role='surface', origin='generated',
                                                references=sources, receipt='chat-outfit-v1' if identity else 'chat-cutouts-v1')
+        elif matching_sheet and body == saved.get('body', 'humanoid'):
+            texture = refs[saved['sheet']]
+            if texture.get('references') != sources:
+                texture = None
         else:
-            texture = next((entry for entry in doc['references']
-                            if entry['id'] == saved.get('sheet') and entry.get('references') == sources
-                            and body == saved.get('body', 'humanoid')), None)
+            texture = None
         if not texture:
             refs = project.SKILL_ROOT/'references'
             if identity:
@@ -311,6 +332,10 @@ def run(image, video=None, *, back=None, side=None, outer=None, region=None, rea
                     context.update(_front_fit(context['image'], body, proportions, proportion_source))
                 context['profilePrompt'] = (refs/'chat-profiles.md').read_text('utf8')
             prompt = (refs/template).read_text('utf8')
+            if any(k.startswith('detail-') for k in views):
+                prompt += ('\nUse the extra references for the matching facial features, hair, clothing and '
+                           'accessories. Follow the full-length views for scale, orientation and placement. '
+                           'Draw each feature once, on the part that carries it.')
             if 'rearAttachment' in context:
                 prompt += ('\nThe projecting rear accessory has its own mesh. Leave it out of every cutout, '
                            'including the hair and both garment views. Paint the uninterrupted fabric and hair '

@@ -47,6 +47,30 @@ class ChatArtworkTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'separate rear'):
                 run(image, clip, back=image, workspace=root/'project')
 
+    def test_detail_references_survive_a_later_profile_in_the_same_project(self):
+        import json
+        from petgen.chat import run
+
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            job = root/'project'
+            front, badge, hair, profile = (root/(name+'.png') for name in ('front', 'badge', 'hair', 'profile'))
+            for path, colour in zip((front, badge, hair, profile), ('blue', 'yellow', 'green', 'red')):
+                Image.new('RGB', (24, 32), colour).save(path)
+            clip = root/'motion.mp4'
+            clip.touch()
+            result = run(front, clip, workspace=job, details=[badge, hair, front, badge])
+            self.assertEqual(result['status'], 'needs_back')
+            state = job/'chat.json'
+            views = json.loads(state.read_bytes())['sourceViews']
+            self.assertEqual(len(views), 2)
+            run(front, clip, workspace=job, side=profile, details=[hair, badge])
+            updated = json.loads(state.read_bytes())['sourceViews']
+            self.assertEqual(updated, dict(views, side='character-'+project.sha256(profile)[:16]))
+            with self.assertRaisesRegex(ValueError, 'replace'):
+                run(front, clip, workspace=job, side=hair)
+            self.assertEqual(json.loads(state.read_bytes())['sourceViews'], updated)
+
     def test_outer_cloth_keeps_source_colours_and_excludes_surroundings(self):
         with TemporaryDirectory() as temp:
             file = Path(temp)/'rear.png'

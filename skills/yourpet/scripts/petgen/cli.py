@@ -20,6 +20,8 @@ def parser():
     chat.add_argument('--image', type=Path, required=True, help='Front reference')
     chat.add_argument('--back', type=Path, help='Back reference of the same character and outfit')
     chat.add_argument('--side', type=Path, help='Full profile reference, facing either way')
+    chat.add_argument('--detail', type=Path, action='append', default=[],
+                      help='Additional angle or close-up of the same outfit. Repeat for more images.')
     layer = chat.add_mutually_exclusive_group()
     layer.add_argument('--outer-layer', type=Path, help='Isolated back of a lined hood or veil, from crown to hem')
     layer.add_argument('--outer-region', type=Path, help='JSON polygon of visible outer fabric in the rear reference')
@@ -264,7 +266,8 @@ def parser():
 def dispatch(args):
     if args.command == 'from-chat':
         from .chat import run
-        return run(args.image, args.video, back=args.back, side=args.side, outer=args.outer_layer,
+        return run(args.image, args.video, back=args.back, side=args.side, details=args.detail,
+                   outer=args.outer_layer,
                    region=args.outer_region, rear_attachment=args.rear_attachment,
                    workspace=args.workspace, sheet=args.sheet, profiles=args.profiles,
                    body=args.body, face=args.face, expressions=args.expressions, proportions=args.proportions,

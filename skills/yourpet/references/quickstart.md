@@ -16,9 +16,9 @@ python $pet vrm-setup
 
 ## From chat attachments
 
-Start with a front view. Include the back and profile of the same outfit when available. Full-length views in a matching standing pose work best. Keep the original video timing and identify the performer if there are several people.
+Attach the views of one character in the same outfit together. Use full-length front, back and profile views in a matching standing pose for shape. Include extra angles or close-ups for the face, hair, seams and accessories. Keep the original video timing and identify the performer if there are several people.
 
-To inspect the proposed skeleton before preparing artwork or choosing a clip, run `python scripts/pet.py from-chat --image front.png` from the skill folder. Add `--body compact` for a continuous head and belly. This reads the image without creating a project. A `headFit` of `template` uses default proportions. For a compact body, `bodyFit` uses the gap between the feet or a dark outline separating two touching shoes down to their soles. It reports `unresolved` if neither cue is clear. The reach stays provisional until the separate limb artwork is available. The `required` list describes the inputs for the motion workflow.
+To inspect the proposed skeleton before preparing artwork or choosing a clip, run `python scripts/pet.py from-chat --image front.png --back back.png --side side.png` from the skill folder. Omit unavailable views. A front image is enough to begin. Add `--body compact` for a continuous head and belly. This reads the image without creating a project. A `headFit` of `template` uses default proportions. For a compact body, `bodyFit` uses the gap between the feet or a dark outline separating two touching shoes down to their soles. It reports `unresolved` if neither cue is clear. The reach stays provisional until the separate limb artwork is available. The `required` list describes the inputs for the motion workflow.
 
 - For a dance, keep the whole body and the ground in view. Choose a steady, continuous shot. Pause at the fastest movement and check that you can distinguish the hips, knees, heels and toes. A three-quarter view helps when a limb moves towards the camera.
 - For a hand gesture, show the wrist, palm and fingertips throughout the movement. Include the elbow and waist for a hand on the hip. Show the approach and release for hand-to-face contact.
@@ -42,7 +42,11 @@ Use `--image` for the front and `--back` for the rear of the same outfit. If the
 
 For a garment in a scene, use `--outer-region outline.json` instead of `--outer-layer`. Codex traces the visible exterior on the rear view. The file is a JSON array of at least three `[x, y]` points in pixel coordinates, starting from the upper left of the upright image. The player uses the same rear texture for the covered head and the hanging cloth.
 
-The `views` field lists the original references. With a usable standing profile, `viewFit` reports `measured` for a new humanoid. The model uses silhouette widths for skull depth and the curve of long hair over clothing. When the figure cannot be isolated, `artwork` means the generated cutouts supply the shape. Check both profiles before activation.
+Add `--detail face.png --detail collar.png` to include extra references. The `views` field lists each distinct reference for the artwork step. Use the full-length views for measurements and the detail images for matching paint and parts. Repeating or reordering close-ups keeps the same reference set.
+
+To add an angle or detail later, pass `--workspace` with the previous project, the original front and clip, and the extra images. The project keeps its previous release while you review artwork for the updated reference set. Supply the reviewed sheet and matching profiles to build the next release. Use a separate workspace to replace an existing view or switch outfits.
+
+With a usable standing profile, `viewFit` reports `measured` for a new humanoid. The model uses silhouette widths for skull depth and the curve of long hair over clothing. When the figure cannot be isolated, `artwork` means the generated cutouts supply the shape. Check both profiles before activation.
 
 | Status | Next step |
 | --- | --- |
