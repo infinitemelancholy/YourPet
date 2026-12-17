@@ -69,11 +69,26 @@ OPEN_PLAYER = """async (outfit) => {
     palettes.set(mesh.skeleton, mesh.skeleton.bones.map(() => mesh.matrixWorld.clone()));
   }
   const bindPoint = root.position.clone(), transformed = bindPoint.clone();
+  const delta = bindPoint.clone();
   function worldVertex(mesh, i, out) {
-    const {attributes, morphAttributes} = mesh.geometry;
-    if (morphAttributes.position) return mesh.getVertexPosition(i,out).applyMatrix4(mesh.matrixWorld);
+    const {attributes, morphAttributes, morphTargetsRelative} = mesh.geometry;
     const {position, skinWeight, skinIndex} = attributes;
-    bindPoint.fromBufferAttribute(position,i).applyMatrix4(mesh.bindMatrix);
+    bindPoint.fromBufferAttribute(position,i);
+    // Apply facial and cloth offsets before skinning. Absolute targets
+    // all refer to the same base position, even with several active.
+    const targets = morphAttributes.position;
+    if (targets) {
+      delta.setScalar(0);
+      for (let j=0; j<targets.length; j++) {
+        const weight = mesh.morphTargetInfluences[j];
+        if (!weight) continue;
+        transformed.fromBufferAttribute(targets[j],i);
+        if (!morphTargetsRelative) transformed.sub(bindPoint);
+        delta.addScaledVector(transformed,weight);
+      }
+      bindPoint.add(delta);
+    }
+    bindPoint.applyMatrix4(mesh.bindMatrix);
     const matrices = palettes.get(mesh.skeleton);
     out.setScalar(0);
     for (let j=0; j<4; j++) {
