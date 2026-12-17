@@ -238,6 +238,38 @@ def apply_gestures(rows, poses, rig, threshold, counts):
         return Rotation.from_euler(name, angles).as_matrix()
 
     head = names.index('head')
+    # With a side view the ears converge while the nose remains in
+    # front of them. Their two projected spans give a signed bearing
+    # even if the shoulders turn away from the face mid-stride.
+    turns = []
+    for p, frame in zip(points, world[:, head], strict=True):
+        if not all(k in p for k in ('nose', 'left_ear', 'right_ear')):
+            turns.append(None)
+            continue
+        left, right = p['left_ear'], p['right_ear']
+        across = np.array([frame[1, 1], -frame[0, 1]])
+        # The forward extent runs from the ear line to the tip of the
+        # nose. Scale it to the width of the head under weak perspective.
+        x = 1.3*across.dot(p['nose']-.5*(left+right))
+        z = across.dot(left-right)
+        length = np.hypot(x, z)
+        if length < 6.:
+            turns.append(None)
+            continue
+        front, depth = frame[0, 2], frame[2, 2]
+        error = np.arctan2(x*depth-z*front, z*depth+x*front)
+        # An inferred nose on the hidden side must not unwind a full
+        # turn. Fade out behind the ears and near a vertical face axis.
+        seen = np.clip(1.+2.*min(depth,z/length), 0., 1.)
+        trust = seen*np.clip(frame[1, 1], 0., 1.)*max(0., np.cos(error))
+        turns.append(np.clip(error, -.8, .8)*trust)
+    yaw_measured = any(t is not None for t in turns)
+    if yaw_measured:
+        correction = _sample(turns, times, .055, 0.)
+        # Smoothing may leak a neighbouring frontal estimate into a rear view.
+        correction *= np.clip(1.+2.*world[:, head, 2, 2], 0., 1.)
+        world[:, head] = axis('y', correction) @ world[:, head]
+
     # A detector can report a frontal eye pair through a turn. On the
     # back of the head the projected horizontal axis has reversed, so
     # treating its angle as roll would turn an upright head upside down.
@@ -247,8 +279,9 @@ def apply_gestures(rows, poses, rig, threshold, counts):
     for p, front in zip(points, facing, strict=True):
         line = p['left_eye']-p['right_eye'] if 'left_eye' in p and 'right_eye' in p else None
         tilt.append(np.arctan2(line[1], line[0]) if front > 0 and line is not None and line[0] >= 6. else None)
-    counts['eyeLine'] += sum(t is not None for t in tilt)
-    if any(t is not None for t in tilt):
+    eye_lines = sum(t is not None for t in tilt)
+    counts['eyeLine'] += eye_lines
+    if eye_lines:
         current = np.arctan2(basis[:, 1, 0], basis[:, 0, 0])
         correction = [np.clip(t, -.64, .64)-a if t is not None else None for t, a in zip(tilt, current)]
         delta = _sample(correction, times, .044, 0.)
@@ -256,6 +289,7 @@ def apply_gestures(rows, poses, rig, threshold, counts):
         # Interpolation across missing landmarks must respect the same turn.
         delta *= np.clip(2.*facing, 0., 1.)
         world[:, head] = axis('z', delta) @ world[:, head]
+    if yaw_measured or eye_lines:
         poses[:, head] = world[:, parents[head]].transpose(0, 2, 1) @ world[:, head]
 
     if 'face_plane' in rig:

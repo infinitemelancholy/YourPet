@@ -15,6 +15,20 @@ from petgen.vrm_reference_motion import _write_vrma
 
 
 class GestureTest(unittest.TestCase):
+    def test_face_bearing_follows_nose_offset_without_turning_the_back_of_the_head(self):
+        names = ['hips', 'head', 'leftLowerArm', 'leftHand', 'rightLowerArm', 'rightHand']
+        rig = dict(joint_names=names, joint_parents=np.array([-1,0,0,2,0,4]),
+                   joint_offsets=np.zeros((len(names),3)))
+        points = [dict(name=name, x=x, y=30, score=.95)
+                  for name, x in [('left_ear', 60), ('right_ear', 30), ('nose', 58)]]
+        rows = [dict(ptsMs=i*40, observations=[dict(joints=points)]) for i in range(10)]
+        poses = np.tile(np.eye(3), (len(rows), len(names), 1, 1))
+        rear = np.diag([-1., 1., -1.])
+        poses[5:, 1] = rear
+        apply_gestures(rows, poses, rig, .45, Counter())
+        self.assertGreater(poses[0, 1, 0, 2], .3)
+        np.testing.assert_allclose(poses[5, 1], rear, atol=1e-8)
+
     def test_eye_line_does_not_roll_the_head_over_during_a_turn(self):
         from scipy.spatial.transform import Rotation
         names = ['hips', 'head', 'leftLowerArm', 'leftHand', 'rightLowerArm', 'rightHand']

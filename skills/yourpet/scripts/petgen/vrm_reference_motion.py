@@ -310,6 +310,27 @@ def _direction_coverage(frames, directions, start, bones, breaks):
                 firstReviewSeconds=first / 1000. if first is not None else None)
 
 
+def _clipped_edge(rows, threshold):
+    """Find the first usable upper body as the actor crosses a frame edge."""
+    required = {'nose', 'left_shoulder', 'right_shoulder', 'left_hip', 'right_hip',
+                'left_elbow', 'right_elbow', 'left_ear', 'right_ear'}
+    for i, row in enumerate(rows):
+        if i:
+            a, b = sorted((rows[i-1], row), key=lambda item: item['ptsMs'])
+            if b.get('interpolationBreakBefore') or b['ptsMs'] - a['ptsMs'] > a['durationMs'] + 1e-6:
+                break
+        person = row['observations'][0]
+        visible = {j['name'] for j in person['joints'] if j['score'] >= threshold}
+        if required <= visible:
+            return i
+        if 'bbox' not in person:
+            break
+        x, y, right, bottom = person['bbox']
+        if min(x, y, row['width']-right, row['height']-bottom) > 1:
+            break
+    return 0
+
+
 def build_motion(observations, model, output, *, actor_track_id=None, selection=None,
                  score_threshold=.45, broad_feet=False, stabilize=False, weight_shift=False, on_pose=None,
                  measure=None, face_plane=None, outfit_models=()):
@@ -346,7 +367,9 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
     aim_children = dict(zip(torso_chain, torso_chain[1:]))
     fitted = Counter()
     tracks = Counter()
+    first_pose = None
     solved = {}
+    edge_holds = {}
     selected = {}
     detail_counts = Counter(face=0, eyeLine=0, softEyes=0, left3D=0, right3D=0, left2D=0, right2D=0)
     directions = {}
@@ -448,6 +471,23 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
                                                      broad_feet=broad_feet)
                     expressions[lo:hi] = apply_gestures(chosen[lo:hi], poses[lo:hi], rig, score_threshold,
                                                        detail_counts)
+        # An actor crossing the edge of the frame can have only one
+        # shoulder in view. Hold the nearest full pose within that shot
+        # and keep the original exposure times and detection coverage.
+        if selection is None and stabilize:
+            for key, rows, end in (('entry', chosen, frames[0]), ('exit', chosen[::-1], frames[-1])):
+                edge = rows[0]
+                if edge['shotId'] != end['shotId'] or edge['sourceFrameId'] == end['sourceFrameId']:
+                    continue
+                extent = _clipped_edge(rows, score_threshold)
+                if extent:
+                    edge_holds[key] = extent
+                    anchor = extent if key == 'entry' else -1-extent
+                    span = slice(extent) if key == 'entry' else slice(-extent, None)
+                    for values in (poses, displacements, expressions):
+                        values[span] = values[anchor]
+        if selection is None and chosen[0]['shotId'] == frames[0]['shotId']:
+            first_pose = chosen[0]['sourceFrameId']
         for frame, pose, cut, shift, face in zip(samples, poses, breaks, displacements, expressions, strict=True):
             if cut:
                 source_breaks.add(frame['sourceFrameId'])
@@ -458,10 +498,14 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
     source_times = np.array([(float(row['ptsMs']) - start) / 1000 for row in frames] + [(terminal - start) / 1000])
     if not np.isfinite(source_times).all() or np.any(np.diff(source_times.astype(np.float32)) <= 0):
         raise ValueError('Source frame exposure times must strictly increase')
-    previous = np.broadcast_to(np.eye(3), (len(rig['joint_names']), 3, 3))
+    # Pad an entrance from the same shot. Keep reviewed omissions and
+    # earlier shots independent of the actor's first detected pose.
+    if first_pose is not None:
+        previous, _, shift, face = solved[first_pose]
+    else:
+        previous = np.broadcast_to(np.eye(3), (len(rig['joint_names']), 3, 3))
+        shift, face = np.zeros(3), np.zeros(len(EXPRESSIONS))
     times, locals_, travel, faces = [], [], [], []
-    face = np.zeros(len(EXPRESSIONS))
-    shift = np.zeros(3)
     last_shot, last_observed = None, False
     for time, row in zip(source_times, frames):
         match = solved.get(row['sourceFrameId'])
@@ -485,6 +529,8 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
                   stabilized=stabilize, broadFeet=broad_feet, scoreThreshold=score_threshold,
                   sourceFrames=len(frames), observedFrames=len(solved), heldFrames=len(frames) - len(solved),
                   selectedActorFrames=dict(tracks), fittedParentFrames=dict(fitted))
+    if edge_holds:
+        source['clippedPoseHolds'] = edge_holds
     if outfit_models:
         source['clearanceModels'] = [sha256(path) for path in outfit_models]
     output.parent.mkdir(parents=True, exist_ok=True)

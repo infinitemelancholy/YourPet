@@ -12,7 +12,7 @@ from petgen.vrm_dance import _support_track, articulate
 from petgen.vrm_footwear import shared_foot_boxes, space_steps as _space_steps
 from petgen.vrm_export import frame_count
 from petgen.vrm_fit_motion import _wrist_envelope, _paired_reach
-from petgen.vrm_reference_motion import _arm_support, _direction_coverage, _steady_directions
+from petgen.vrm_reference_motion import _arm_support, _clipped_edge, _direction_coverage, _steady_directions
 
 
 class ChatMotionTest(unittest.TestCase):
@@ -125,6 +125,21 @@ class ChatMotionTest(unittest.TestCase):
         self.assertEqual(report['longGaps'], ['leftLowerArm'])
         self.assertEqual(report['bones']['leftLowerArm'], dict(direct=1, supported=1, interpolated=1,
                          fallback=6, longestFallbackSeconds=[.16, .28]))
+
+    def test_entry_pose_requires_a_contiguous_view_at_the_boundary(self):
+        def row(t, left, names):
+            actor = dict(bbox=[left, 8, 55, 86], joints=[dict(name=k, score=.8) for k in names])
+            return dict(width=100, height=100, observations=[actor], ptsMs=t, durationMs=40)
+
+        torso = ['left_shoulder', 'left_hip', 'right_shoulder', 'right_hip']
+        entering = row(0, 0, torso[:2])
+        visible = row(40, 4, torso + ['nose', 'left_ear', 'right_ear', 'left_elbow', 'right_elbow'])
+        self.assertEqual(_clipped_edge([entering, visible], .45), 1)
+        self.assertEqual(_clipped_edge([row(0, 5, torso), visible], .45), 0)
+        self.assertEqual(_clipped_edge([entering, dict(visible, ptsMs=80)], .45), 0)
+        cut = dict(visible, interpolationBreakBefore=True)
+        self.assertEqual(_clipped_edge([entering, cut], .45), 0)
+        self.assertEqual(_clipped_edge([dict(entering, ptsMs=80), visible], .45), 1)
 
     def test_edge_visitors_do_not_override_a_continuous_dancer(self):
         def person(track, x):
