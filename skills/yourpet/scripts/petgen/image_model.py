@@ -484,6 +484,27 @@ def build(parts_file, output, rig_file=None):
         positions = np.einsum('nw,nwi->ni',weights,bound)
         normals = np.einsum('nw,nwij,nj->ni',weights,rotation_array[ids],source_normals)
         normals /= np.maximum(np.linalg.norm(normals,axis=1,keepdims=True),1.e-10)
+        if part.get('surface') == 'cutout' and bones[0].endswith('UpperLeg') and 'outfit' in by_name:
+            # When a short hem lifts, the upper thigh needs to stay connected
+            # to the pelvis. Taper its hidden end towards the centre of the hip
+            # and blend that same section into the parent bone.
+            radius = .5 * part['placement'][2]
+            hip = rest[bones[0]][1]
+            if by_name['outfit']['positions'][:, 1].max() - hip < 1.5 * radius:
+                pivot = target_array[keys.index(bones[0])]
+                pelvis = keys.index('hips')
+                cap = hip - part['placement'][1]
+                along = positions[:, 1] - pivot[1]
+                blend = np.clip((radius - along) / (radius + cap), 0., 1.)
+                blend = blend * blend * (3. - 2.*blend)
+                inward = target_array[pelvis] - pivot
+                positions[:, 1] -= blend * (1.30*radius - cap)
+                positions[:, (0, 2)] += blend[:, None] * (
+                    .52*inward[[0, 2]] - .28*(positions[:, (0, 2)] - pivot[[0, 2]]))
+                normals = _normals(positions, region['triangles'])
+                weights[:, :2] *= 1. - blend[:, None]
+                ids[blend > 0., 2] = pelvis
+                weights[:, 2] = blend
         if 'sleeveOffset' in part:
             # Extend the cap toward its clavicle in bind space. Only the
             # fabric above the arm pivot follows the shoulder as it turns.
