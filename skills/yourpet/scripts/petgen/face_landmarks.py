@@ -37,9 +37,12 @@ def _compact_face(gray, solid):
                     continue
                 for mx, my, mw, mh, area in features:
                     if (abs(mx-x) > .12*span or not .14*span < my-y < .75*span
-                            or not .1*span < mw < .65*span or mh > 1.1*mw):
+                            or not .1*span < mw < .75*span or mh > 1.1*mw):
                         continue
-                    score = min(la, ra)*min(1., area/(.03*span**2))
+                    # A broad inked smile can enclose fewer pixels than the
+                    # patch of shading just below it. Give its horizontal
+                    # extent equal credit for an otherwise complete fit.
+                    score = min(la, ra)*min(1., area/(.03*span**2), 2*mw/span)
                     if score > best:
                         best = score
                         result = [round(v) for v in (lx, ly, rx, ry, mx, my, (lw+rw)/4, (lh+rh)/4, mw/2+1)]

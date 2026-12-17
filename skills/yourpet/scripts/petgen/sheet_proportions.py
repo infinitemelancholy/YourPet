@@ -92,7 +92,7 @@ def _figure(reference, garment, *, paired=False, allow_photo=False):
 
 
 def _compact_base(solid, rgb=None):
-    """Find the cleft between two feet, connected to the floor below."""
+    """Find the cleft between the feet, including an angled gap over a shadow."""
     h, w = solid.shape
     # Scan up from the sole line. Enclosed holes, e.g. between an elbow
     # and the chest, cannot establish the length of a leg.
@@ -123,6 +123,17 @@ def _compact_base(solid, rgb=None):
         if solid[row[inside], col[inside]].sum() < 2*len(angles)/3:
             return None
     if not gap.any():
+        # In an oblique view the toes can overlap in projection, or join
+        # through a cast shadow. Follow the gap between their inner contours
+        # up from the sole band even if it bends away from the body axis.
+        between = (np.maximum.accumulate(solid, axis=1)
+                   & np.maximum.accumulate(solid[:, ::-1], axis=1)[:, ::-1] & ~solid)
+        _, _, spaces, _ = cv2.connectedComponentsWithStats(between.astype(np.uint8))
+        clefts = [(height, top) for x, top, width, height, _ in spaces[1:]
+                  if .48*h <= top and top+height >= .90*h and height >= .06*h
+                  and width >= .015*h and abs(x+width/2-centre) <= .19*h]
+        if clefts:
+            return float(max(clefts)[1]/h)
         if rgb is None:
             return None
         # Touching boots may share only a dark, painted seam.

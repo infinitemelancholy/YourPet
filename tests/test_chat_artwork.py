@@ -427,6 +427,26 @@ class ChatArtworkTest(unittest.TestCase):
         body[155:, 72:88] = False
         self.assertAlmostEqual(_compact(body, pieces)[1], .775)
 
+    def test_bent_leg_gap_ends_at_a_ground_shadow(self):
+        y, x = np.ogrid[:300, :210]
+        solid = np.ones((300, 210), bool)
+        for offset in (-1, 1):
+            centre = 105 + offset*(y-220)*.6
+            shape = solid & ~((y >= 220) & (y < 282) & (abs(x-centre) < 12))
+            self.assertAlmostEqual(_compact_base(shape), 220/300)
+        shape[264:] = True
+        self.assertIsNone(_compact_base(shape))
+
+    def test_fine_smile_beats_shading_below_the_lip(self):
+        from petgen.face_landmarks import _compact_face
+        y, x = np.ogrid[:300, :220]
+        gray = np.full((300, 220), 240, np.uint8)
+        gray[(abs(x-110)-36)**2 + (y-60)**2 < 12**2] = 12
+        gray[82:86, 86:135] = 45
+        gray[(x-110)**2+(y-100)**2 < 9**2] = 149
+        face = _compact_face(gray, np.ones_like(gray, bool))
+        self.assertLess(abs(face[5]-84), 2)
+
     def test_touching_boot_seam_reaches_the_soles(self):
         y, x = np.ogrid[:300, :220]
         solid = (y < 243) | (abs(x-110) < 60)
