@@ -423,18 +423,25 @@ def _humanoid(image, solid, outfit, standing):
     h = len(image)
     chin, hip, ankles, source_chin = (standing[k] for k in ('chin','hip','ankles','original'))
     outfit = _width(outfit)
-    if _band(outfit, .74, .9) > 1.15*_band(outfit, .15, .30):
+    bust = _band(outfit, .15, .30)
+    # A jacket covers the leg roots just below the hip sockets.
+    hem_at = hip+.05*(1-source_chin)
+    if _band(outfit, .74, .9) > 1.15*bust:
         # A flared lower panel ends where the silhouette narrows to the legs.
-        narrowing = -np.gradient(_width(solid))
+        width = _width(solid)
+        narrowing = -np.gradient(width)
         start = round((hip-.025)*h)
         end = round(min(.92, max(ankles))*h)
         edge = start + narrowing[start:end].argmax()
         if narrowing[edge]*h < 1.:
             return None
-        hem_at = edge/h
-    else:
-        # A jacket ends just below the hip sockets, covering the leg roots.
-        hem_at = hip+.05*(1-source_chin)
+        # A loose top can flare too. Scaling it to the trouser cuffs would
+        # make its chest wider than the entire figure, including both arms.
+        # Compare the two lengths at the original panel's aspect ratio.
+        chest = _band(width, source_chin+.20*(hip-source_chin), source_chin+.65*(hip-source_chin))
+        candidate = edge/h
+        if candidate <= hem_at or bust*((hem_at+candidate)*.5-source_chin) <= chest:
+            hem_at = candidate
     hem = chin+(hem_at-source_chin)*(1-chin)/(1-source_chin)
     if chin+.16 <= hem <= .99:
         return chin, hem, source_chin

@@ -151,6 +151,25 @@ class ChatArtworkTest(unittest.TestCase):
             self.assertTrue(np.isfinite(delta).all())
             self.assertFalse(delta[unpainted].any())
 
+    def test_flared_top_does_not_stretch_to_the_trouser_cuffs(self):
+        from petgen.sheet_proportions import _humanoid
+
+        # The same silhouette can be wide trousers under a top or a long skirt.
+        solid = np.zeros((400, 160), bool)
+        solid[48:304, 32:128] = True
+        solid[304:360, 58:102] = True
+        pose = dict(original=.12, chin=.30, hip=.45, ankles=[.90, .90])
+        image = np.zeros((*solid.shape, 3), np.uint8)
+
+        def hem(chest):
+            panel = np.zeros((200, 160), bool)
+            panel[:, 80-chest//2:80+chest//2] = True
+            panel[130:] = True
+            return _humanoid(image, solid, panel, pose)[1]
+
+        self.assertAlmostEqual(hem(124), .5975)
+        self.assertAlmostEqual(hem(80), .809, delta=.004)
+
     def test_reference_lengths_follow_the_body_below_the_stylized_chin(self):
         def pose(knee, wrist):
             points = {}
