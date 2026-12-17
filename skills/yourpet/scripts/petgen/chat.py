@@ -481,8 +481,14 @@ def render(root, observations, context, actor, mapping, identity=None, rig=None)
             clock = dict(outfit='default', action='dance', fps=60, frames=frame_count(duration, 60),
                          terminalSampleSeconds=duration)
             review = chat_review.inspect(Path(draft['path']), clock, face=context['face'], wrists=wrists)
-            if attempt and review['dance']['firstReviewSeconds'] is not None:
-                break
+            if attempt:
+                improved = chat_review.improves_head_clearance(checks, review)
+                history = dict(first=contacts, retry=review['dance']['armHeadIntersectionFrames'],
+                               selected='retry' if improved else 'first')
+                if not improved:
+                    checks['headClearance'] = history
+                    break
+                review['headClearance'] = history
             fit, checks, selected = result, review, bindings
             contacts = checks['dance']['armHeadIntersectionFrames']
             if not has_arms or not any(contacts):

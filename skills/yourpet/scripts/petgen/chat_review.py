@@ -6,6 +6,9 @@ from .vrm_export import nearest_sample
 from .vrm_part_review import OPEN_PLAYER, _review_page
 
 
+LIMB_TOLERANCE = 1e-5
+
+
 class WristReview:
     """Compare the selected dancer's direct wrist observations to rendered poses."""
 
@@ -54,6 +57,30 @@ class WristReview:
                     first = times[j]
         return dict(usable=usable, aboveEyes=raised, missed=missed, extra=extra,
                     firstReviewSeconds=first)
+
+
+def improves_head_clearance(first, retry):
+    """Accept fewer cuff contacts without trading one playback defect for another."""
+    def counts(review):
+        dance = review['dance']
+        for key in sorted(dance):
+            if key.endswith('Frames') or key in ('missingHands', 'below20Percent'):
+                value = dance[key]
+                yield from value if isinstance(value, list) else (value,)
+        yield dance['maxLimbLengthChange'] > LIMB_TOLERANCE
+        if 'wristReview' in review:
+            wrist = review['wristReview']
+            yield from wrist['missed']
+            yield from wrist['extra']
+            if 'beforeTracking' in wrist:
+                yield from wrist['beforeTracking']['missed']
+                yield from wrist['beforeTracking']['extra']
+
+    # The two fits share the rig and reference observations. A hidden hand
+    # on a turn may flag both for review even after the cuff clears the head.
+    before = first['dance']['armHeadIntersectionFrames']
+    after = retry['dance']['armHeadIntersectionFrames']
+    return sum(after) < sum(before) and all(b <= a for a, b in zip(counts(first), counts(retry), strict=True))
 
 
 def inspect(base, video, *, face=None, wrists=None):
@@ -113,7 +140,7 @@ def inspect(base, video, *, face=None, wrists=None):
                     overlaps += overlap > .2
                     peak = max(peak, overlap)
                     if first is None and (edge or hit or overlaps or first_surface or any(missing) or any(small)
-                                          or any(x is not None for x in first_contact.values()) or drift > 1e-5):
+                                          or any(x is not None for x in first_contact.values()) or drift > LIMB_TOLERANCE):
                         first = t
             result[mode] = dict(samples=count, fps=fps, missingHands=missing, below20Percent=small,
                                 footOverlapFrames=overlaps, maxFootBoxOverlap=peak,

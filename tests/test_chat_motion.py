@@ -7,7 +7,7 @@ from scipy.spatial.transform import Rotation
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/yourpet/scripts'))
 from petgen.chat import _foreground_track
-from petgen.chat_review import WristReview
+from petgen.chat_review import WristReview, improves_head_clearance
 from petgen.vrm_dance import _support_track, articulate
 from petgen.vrm_footwear import shared_foot_boxes, space_steps as _space_steps
 from petgen.vrm_export import frame_count
@@ -16,6 +16,19 @@ from petgen.vrm_reference_motion import _arm_support, _direction_coverage, _stea
 
 
 class ChatMotionTest(unittest.TestCase):
+    def test_clearer_cuff_can_keep_the_same_occluded_hand_on_a_turn(self):
+        def playback(hits, hidden=14, missed=0, skirt=0):
+            dance = dict(armHeadIntersectionFrames=hits, missingHands=[hidden, 9],
+                         maxLimbLengthChange=1e-8, skirtLegIntersectionFrames=skirt, firstReviewSeconds=3.)
+            return dict(dance=dance, wristReview=dict(missed=[0, missed], extra=[0, 0]))
+
+        first = playback([0, 3])
+        self.assertTrue(improves_head_clearance(first, playback([0, 0])))
+        self.assertFalse(improves_head_clearance(first, playback([0, 0], hidden=15)))
+        self.assertFalse(improves_head_clearance(first, playback([0, 0], missed=1)))
+        self.assertFalse(improves_head_clearance(first, playback([0, 0], skirt=1)))
+        self.assertFalse(improves_head_clearance(first, playback([1, 0])))
+
     def test_shoe_clearance_combines_asymmetric_footwear_only_on_matching_legs(self):
         names = ['hips', 'leftUpperLeg', 'leftLowerLeg', 'leftFoot',
                  'rightUpperLeg', 'rightLowerLeg', 'rightFoot']
