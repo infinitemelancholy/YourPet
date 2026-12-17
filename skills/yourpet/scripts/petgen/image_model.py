@@ -369,7 +369,8 @@ def build(parts_file, output, rig_file=None):
                 sheets[outer] = outer_chart(outer_texture(root/outer, part.get('outerRegion')))
             regions.append(cutout_volume(rgba, part, figure_height, rest, layer[2] if layer else None,
                                          opts.get('side_rgba') if 'sideCrop' in part else None, features,
-                                         layer[1] if layer else None, sheets.get(outer)))
+                                         layer[1] if layer else None, sheets.get(outer),
+                                         defer_wrap='drapeOver' in part))
             observed.append(None)
             continue
         if part.get('surface') == 'sweep':
@@ -443,8 +444,12 @@ def build(parts_file, output, rig_file=None):
     for part, region in zip(source['parts'], regions, strict=True):
         if 'drapeOver' in part:
             from .sheet_sections import drape_hair
+            from .sheet_model import blend_crown_normals, wrap_cutout
             drape_hair(region, by_name[part['drapeOver']], rest, figure_height,
                        part.get('viewSections'), by_name.get('rearAttachment'))
+            wrap_cutout(region, atlases[part['id']], part, figure_height, sheets.get(part.get('outerPng')))
+            if 'crown' in part:
+                blend_crown_normals(by_name['head'], region, part['crown'])
         if 'cuff' in part:
             cuff = part['cuff']
             seat_cuff(region, rest[cuff['wrist']], rest[cuff['elbow']], cuff['palmWidth'])

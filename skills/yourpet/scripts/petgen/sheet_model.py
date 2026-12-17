@@ -394,9 +394,35 @@ def _wrap_rear(region, part, height, across, left, right, row):
     region['face_material'][into_front & wrap[triangles].all(axis=1)] = 1
 
 
+def blend_crown_normals(head, hair, chart):
+    """Soften the join between two back surfaces without welding their skins."""
+    from scipy.spatial import cKDTree
+
+    # Only the outer layers share paint. The front, lining and stray curls
+    # retain their own contours even when very close to the scalp.
+    surfaces = []
+    for layer in (head, hair):
+        ids = np.unique(layer['triangles'][layer['face_material'] == 1])
+        surfaces.append((ids, layer['positions'][ids], layer['normals'][ids]))
+    reach = .08*chart['height']
+    for i, layer in enumerate((head, hair)):
+        ids, pos, normal = surfaces[i]
+        _, other, facing = surfaces[1-i]
+        distance, nearest = cKDTree(other).query(pos, distance_upper_bound=reach)
+        nearby = np.flatnonzero(distance < reach)
+        n = normal[nearby]
+        m = facing[nearest[nearby]]
+        # Folded surfaces facing in opposite directions are separate layers.
+        weight = .5*(1.-(distance[nearby]/reach)**2)**2
+        weight *= (n*m).sum(axis=1) > 0
+        # Binding normalizes the result after applying the rest transform.
+        layer['normals'][ids[nearby]] = n + weight[:, None]*(m-n)
+
+
 def _crown_uv(region, atlas, part):
     """Wrap the connected crown around both solids in the same coordinates."""
-    from scipy.ndimage import gaussian_filter1d
+    from scipy.ndimage import distance_transform_edt, gaussian_filter1d
+    from .sheet_head import behind_temple, scalp_projection
 
     chart = part['crown']
     x, y, end, bottom = chart['crop']
@@ -406,22 +432,24 @@ def _crown_uv(region, atlas, part):
     rows = np.flatnonzero(ink.any(axis=1))
     px, py, pz = region['positions'].T
     cx, cz = chart['center']
-    angle = np.arctan2(px-cx, cz-pz)
-    # At grazing angles the front projection collapses entire curls
-    # onto a few texels. Use longitude along the skull instead.
-    across = .5 + np.clip(.21*angle+.055*np.tanh(1.7*angle), -.45, .45)
+    offset, angle = scalp_projection(px-cx, cz-pz, chart['height'])
+    across = .5+offset
     v = (py-chart['top'])/chart['height']
-    if part['id'] == 'head':
-        # The ties at the junction belong to the hanging locks.
-        taper = np.clip((v-.62)/.34, 0., 1.)
-        across += (.5-across)*.54*taper*taper*(3-2*taper)
-        v += taper*(.94*region['uv'][:, 1]-v)
-    row = np.clip(v*h-.5, 0, .95*(h-1))
+    # Project the scalp and hanging hair at the same longitude and
+    # height along the curved intersection of the two solids.
+    row = np.clip(v*h-.5, 0, h-1)
     edges = np.column_stack((ink[rows].argmax(axis=1), w-1-ink[rows, ::-1].argmax(axis=1)))
     left, right = (np.interp(row, rows, col) for col in gaussian_filter1d(
         edges.astype(float), .025*w, axis=0).T)
     uv = np.column_stack(((left+across*(right-left)+.5)/w, (row+.5)/region['back_rgba'].shape[0]))
     if part['id'] == 'head':
+        if 'outerPng' not in part:
+            # Tufts above the shared chart and forward-facing details
+            # such as bows still have usable paint in the front view.
+            faces = region['triangles']
+            frontal = region['normals'][faces, 2].mean(axis=1) > .6
+            shared = v[faces].mean(axis=1) >= 0.
+            region['face_material'][:] = behind_temple(faces, angle, v) & shared & ~frontal
         region['back_uv'] = uv
     else:
         # Follow each side of the parting independently. Using the full
@@ -433,7 +461,6 @@ def _crown_uv(region, atlas, part):
         split = int((cx-part['placement'][0])*w/part['placement'][2])
         # Work on the contiguous painted run of each vertex. A curl may
         # cross the same row several times on the same side of the head.
-        from scipy.ndimage import distance_transform_edt
         near = distance_transform_edt(~mask, return_distances=False, return_indices=True)
         iy, ix = near[:, iy, ix]
         start = np.maximum.accumulate(np.where(mask, -1, grid), axis=1)[iy, ix]+1
@@ -443,11 +470,15 @@ def _crown_uv(region, atlas, part):
         radius = np.maximum(1., (end-start+1)/2)
         mid = (start+end)*.5
         local = np.clip((u*w-.5-mid)/radius, -1, 1)
-        blend = np.clip((v-.65)/.32, 0, 1)
-        region['back_uv'] = uv + blend[:, None]*(region['uv']-uv)
+        # The inner face clears the cheek first. Keep the outer face in
+        # the skull's chart down to the nape, then follow the painted locks.
+        # Blending at vertices avoids a horizontal seam across whole faces.
+        uv[:, 1] = t
+        if 'outerPng' not in part:
+            for face, start_v in (('front_uv', .65), ('back_uv', .91)):
+                blend = np.clip((v-start_v)/.32, 0, 1)
+                region[face] = uv + (blend**2*(3-2*blend))[:, None]*(region['uv']-uv)
         triangles = region['triangles']
-        crown = (blend[triangles].max(axis=1) < 1) & (pz[triangles].mean(axis=1) < cz)
-        region['face_material'][crown] = 1
         # The two faces share their rim. In profile use depth across
         # each lock, keeping a narrow ink outline off the broad side.
         _, pair = np.unique(region['uv'], axis=0, return_inverse=True)
@@ -530,7 +561,9 @@ def _shade_rim(region, tile, part, height):
                   side_rgba=chart, classified_views=True)
 
 
-def volume(atlas, part, height, rest=None, relief=None, side_atlas=None, features=None, owners=None, outer=None):
+def volume(atlas, part, height, rest=None, relief=None, side_atlas=None, features=None, owners=None, outer=None,
+           *, defer_wrap=False):
+    """Return a painted volume, or defer its chart until assembly finishes draping."""
     from scipy.ndimage import distance_transform_edt
     from .image_volume import build_layer_volume, _normals
 
@@ -588,6 +621,7 @@ def volume(atlas, part, height, rest=None, relief=None, side_atlas=None, feature
         shoulder = rest[part['bones'][0]][1]
         pos[:, 0] += part['wristShift'] * np.clip((pos[:, 1]-shoulder)/(y+h-shoulder), 0., 1.)
     pos[:, 2] *= height / tile.shape[0]
+    factor = None
     if part['id'] in ('head', 'hair'):
         # A thin tuft should have the depth of a strand. Using the radius
         # of the entire skull extrudes stray hairs into ribbons in profile.
@@ -739,6 +773,25 @@ def volume(atlas, part, height, rest=None, relief=None, side_atlas=None, feature
             # rear illustration. Retain its own paint around both sides.
             attachment = extension[region['triangles']].mean(axis=1) > .2
             region['face_material'][attachment] = 0
+    if part['id'] == 'hair' and outer is not None:
+        # Classify the crown in its rest shape. Once the garment pushes
+        # both surfaces behind the head, depth no longer identifies the lining.
+        crown = part['crown']
+        faces = region['triangles']
+        y, z = pos[faces, 1], pos[faces, 2]
+        cap = y.max(axis=1) < crown['top'] + .97*crown['height']
+        region['face_material'][cap & (z.mean(axis=1) < crown['center'][1])] = 1
+    if defer_wrap:
+        return region
+    return wrap_cutout(region, atlas, part, height, outer, lateral=lateral, factor=factor)
+
+
+def wrap_cutout(region, atlas, part, height, outer, *, lateral=None, factor=None):
+    """Register paint on the finished volume before skin binding."""
+    from scipy.ndimage import distance_transform_edt
+
+    pos = region['positions']
+    tile = region['front_rgba']
     if 'crown' in part:
         _crown_uv(region, atlas, part)
         if outer is not None:
@@ -802,8 +855,12 @@ def volume(atlas, part, height, rest=None, relief=None, side_atlas=None, feature
         if depth.max() > margin:
             distance, nearest = distance_transform_edt(depth <= margin, return_indices=True)
             ix, iy = np.clip((uv*size).astype(int), 0, size-1).T
-            inset = ((np.abs(region['normals'][:, 0]) > .5) & (depth[iy, ix] <= margin)
-                     & (distance[iy, ix] < margin*1.55))
+            grazing = np.abs(region['normals'][:, 0]) > .5
+            if part['id'] == 'head' and face == 'front':
+                # The outline below the jaw is only a few pixels tall
+                # in front but spans the whole underside in profile.
+                grazing |= region['normals'][:, 1] > .5
+            inset = grazing & (depth[iy, ix] <= margin) & (distance[iy, ix] < margin*1.55)
             uv[inset] = (nearest[:, iy[inset], ix[inset]][::-1].T+.5)/size
         region[face+'_uv'] = uv
     return region

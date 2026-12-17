@@ -235,6 +235,35 @@ class ChatArtworkTest(unittest.TestCase):
         # Long hair already supplies a shared chart for the crown and hanging locks.
         self.assertNotIn('head', describe([dict(part, crown={})], {'head': atlas}, None, None, 1000))
 
+    def test_draped_hair_shares_crown_coordinates_and_blends_towards_the_locks(self):
+        # The scalp covers half the artwork. The hanging locks have their
+        # own front coordinates and a different depth after draping.
+        atlas = np.full((200, 100, 4), 255, np.uint8)
+        crown = dict(crop=[0, 0, 100, 100], center=[500., 0.], top=0., height=200.)
+        pos = np.array([[550., 145., -80.], [560., 161., -70.], [550., 175., -65.]])
+        head = dict(positions=pos, back_rgba=atlas[:100], triangles=np.array([[0, 1, 2]]),
+                    face_material=np.zeros(1), normals=np.array([[0., 0., -1.]]*3))
+        hair = dict(head, back_rgba=atlas, front_rgba=atlas, face_material=np.zeros(1),
+                    uv=np.column_stack(([.8, .84, .8], pos[:, 1]/400.)))
+        sheet_model._crown_uv(head, atlas, dict(id='head', crown=crown))
+        sheet_model._crown_uv(hair, atlas, dict(id='hair', crown=crown, placement=[400., 0., 200., 400.]))
+        np.testing.assert_allclose(head['back_uv']*[100, 100], hair['back_uv']*[100, 200])
+        self.assertTrue(np.all(hair['back_uv'][:, 0] < hair['front_uv'][:, 0]))
+        self.assertTrue(np.all(hair['front_uv'][:, 0] < hair['uv'][:, 0]))
+        self.assertEqual(head['face_material'][0], 1)
+        self.assertEqual(hair['face_material'][0], 0)
+
+    def test_crown_blends_only_nearby_outward_normals(self):
+        pos = np.array([[10., 20., -50.], [50., 80., -20.], [60., 120., -20.]])
+        head = dict(positions=pos, triangles=np.array([[0, 1, 2]]), face_material=np.ones(1),
+                    normals=np.array([[0., 0., -1.]]*3))
+        hair = dict(head, positions=pos.copy(), normals=np.array([[.8, 0., -.6], [0., 0., 1.], [.8, 0., -.6]]))
+        hair['positions'][2, 2] -= 40.
+        sheet_model.blend_crown_normals(head, hair, dict(height=200.))
+        np.testing.assert_allclose(head['normals'][0], hair['normals'][0])
+        np.testing.assert_allclose(head['normals'][1:], [[0., 0., -1.]]*2)
+        np.testing.assert_allclose(hair['normals'][1:], [[0., 0., 1.], [.8, 0., -.6]])
+
     def test_matching_profile_is_measured_in_figure_units(self):
         with TemporaryDirectory() as tmp:
             views = {}
