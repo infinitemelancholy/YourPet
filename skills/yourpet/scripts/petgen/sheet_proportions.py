@@ -457,18 +457,32 @@ def _visible_tip(image, solid, source_chin, colours):
         hist = np.bincount(bins, minlength=32**3).reshape((32,)*3)
         return gaussian_filter(hist / len(rgb), 1.3)
 
+    # A darker view can map exposed skin to blond hair in RGB. Compare
+    # relative channel differences as well, attenuating noise in dark ink.
+    def chroma(rgb):
+        rgb = rgb.astype(float)
+        opponent = (rgb[..., :2]-rgb[..., 1:])/(rgb.mean(axis=-1, keepdims=True)+55.)
+        u, v = np.moveaxis(np.clip(np.rint(opponent*42)+32, 0, 63).astype(int), -1, 0)
+        return u*64+v
+
+    def tones(rgb):
+        counts = np.bincount(chroma(rgb), minlength=64**2)
+        return gaussian_filter(counts.reshape(64, 64)/len(rgb), 1.25).ravel()
+
     height = 400
     size = (round(height*image.shape[1]/len(image)), height)
     pixels = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
     visible = cv2.resize(solid.astype(np.uint8), size, interpolation=cv2.INTER_NEAREST)
     index = tuple(np.moveaxis(pixels // 8, 2, 0))
     hair = density(colours[1])[index]
-    cloth = density(np.vstack(colours[2:]))[index]
+    fabrics = np.vstack(colours[2:])
+    cloth = density(fabrics)[index]
     # A dark outline or a highlight can split a lock into several islands.
     # Join small gaps in the supporting colour mask, but only grow strands
     # from confident hair near the head. Never count filled gaps as paint.
     seeds = (visible != 0) & (hair > 5*cloth) & (hair > .00007)
     visible &= (hair > 1.5*cloth) & (hair > .00007)
+    visible &= (tones(colours[1]) > tones(fabrics))[chroma(pixels)]
     radius = round(.013*height)
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2*radius+1,)*2)
     linked = cv2.morphologyEx(visible, cv2.MORPH_CLOSE, kernel)
@@ -481,7 +495,9 @@ def _visible_tip(image, solid, source_chin, colours):
                   if i in roots and y+h > height*(source_chin+.10)]
     if continuous:
         width = _width(visible & np.isin(labels, continuous))
-        rows = np.flatnonzero(width > .03)
+        # Fine braids can be only two percent of the figure height
+        # after excluding neutral highlights and dark ink.
+        rows = np.flatnonzero(width > .02)
         if rows.size and rows[-1]/height > source_chin+.10:
             return (rows[-1]+1)/height
     return None
