@@ -12,7 +12,9 @@ from petgen.vrm_dance import _support_track, articulate
 from petgen.vrm_footwear import shared_foot_boxes, space_steps as _space_steps
 from petgen.vrm_export import frame_count
 from petgen.vrm_fit_motion import _wrist_envelope, _paired_reach
-from petgen.vrm_reference_motion import _arm_support, _clipped_edge, _direction_coverage, _steady_directions
+from petgen.vrm_reference_motion import (
+    _arm_support, _clipped_edge, _direction_coverage, _steady_directions, _tracked_torso,
+)
 
 
 class ChatMotionTest(unittest.TestCase):
@@ -155,6 +157,34 @@ class ChatMotionTest(unittest.TestCase):
         self.assertIsNone(_foreground_track(rows))
         for i, row in enumerate(rows):
             row['observations'][1-i%2] = person('other', 70)
+        self.assertIsNone(_foreground_track(rows))
+
+    def test_weak_pose_needs_matching_torso_landmarks_to_continue(self):
+        def row(x, shoulder_score):
+            points = [dict(name='left_hip', x=45, y=56, score=.38),
+                      dict(name='left_shoulder', x=x, y=31, score=shoulder_score)]
+            return dict(observations=[dict(joints=points, bbox=[20, 10, 80, 90])])
+
+        first = row(41, .36)
+        self.assertTrue(_tracked_torso(first, row(45, .33)))
+        self.assertFalse(_tracked_torso(first, row(64, .33)))
+        self.assertFalse(_tracked_torso(first, row(41, .09)))
+
+    def test_nested_pose_and_a_gap_keep_one_track_without_filling_the_gap(self):
+        names = ['nose', 'left_eye', 'right_eye', 'left_shoulder', 'right_shoulder',
+                 'right_wrist', 'left_hip', 'right_hip', 'left_knee', 'left_ankle']
+        points = [dict(name=k, x=50+i, y=16+6*i, score=.8) for i, k in enumerate(names)]
+        lead = dict(actorTrackId='solo', inferenceKind='detected-person', bbox=[35, 8, 67, 94], joints=points)
+        second = dict(lead, actorTrackId='also', bbox=[4, 0, 96, 100], joints=points[:6])
+        rows = [dict(sourceFrameId=str(i), shotId=1, width=100, height=100,
+                     observations=[lead]) for i in range(15)]
+        rows[3]['observations'] = []
+        rows[8]['observations'] = [second, lead]
+        self.assertEqual(_foreground_track(rows), ('solo', None))
+        second['joints'].append(dict(name='right_ankle', x=20, y=75, score=.7))
+        self.assertIsNone(_foreground_track(rows))
+        second['joints'].pop()
+        second['identityAmbiguous'] = True
         self.assertIsNone(_foreground_track(rows))
 
     def test_float32_source_end_does_not_add_a_frame(self):

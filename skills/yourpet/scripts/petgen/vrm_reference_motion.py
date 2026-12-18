@@ -310,6 +310,19 @@ def _direction_coverage(frames, directions, start, bones, breaks):
                 firstReviewSeconds=first / 1000. if first is not None else None)
 
 
+def _tracked_torso(before, after):
+    """A continuous torso can carry pose smoothing through weak limb estimates."""
+    a, b = (row['observations'][0] for row in (before, after))
+    if not (a.get('bbox') and b.get('bbox')):
+        return False
+    radius = .12*min(p['bbox'][3]-p['bbox'][1] for p in (a, b))
+    landmarks = ('left_shoulder', 'right_shoulder', 'left_hip', 'right_hip')
+    previous = {j['name']: j for j in a['joints'] if j['name'] in landmarks and j['score'] >= .3}
+    pairs = [(previous[j['name']], j) for j in b['joints']
+             if j['name'] in previous and j['score'] >= .3]
+    return len(pairs) >= 2 and all(np.hypot(p['x']-q['x'], p['y']-q['y']) < radius for p, q in pairs)
+
+
 def _clipped_edge(rows, threshold):
     """Find the first usable upper body as the actor crosses a frame edge."""
     required = {'nose', 'left_shoulder', 'right_shoulder', 'left_hip', 'right_hip',
@@ -436,6 +449,10 @@ def build_motion(observations, model, output, *, actor_track_id=None, selection=
         weights = np.ones(poses.shape[:2]) if support else None
         arm_weight = {'direct': 1., 'supported': .75}
         for i, evidence in enumerate(motion['observationEvidence']):
+            if (weight_shift and selection is None
+                    and evidence.get('interpolationBreakBefore') == 'uncertain-tracking'
+                    and _tracked_torso(chosen[i-1], chosen[i])):
+                breaks[i] = False
             fitted.update(evidence['fittedParentRotations'])
             states = dict.fromkeys(evidence['fittedParentRotations'], 'direct')
             states.update(dict.fromkeys(evidence.get('interpolatedParentRotations', ()), 'interpolated'))

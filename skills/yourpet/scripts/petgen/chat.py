@@ -25,6 +25,47 @@ def _head_fit(standing, chin, source=None):
     return info
 
 
+def _nested_duplicate(subject, other):
+    """Recognize a second detector box around the same head and upper body."""
+    x0, y0, x1, y1 = subject['bbox']
+    a, b, c, d = other['bbox']
+    if not (a <= x0 and b <= y0 and c >= x1 and d >= y1):
+        return False
+    height = y1 - y0
+    if (c-a)*(d-b) < 2*(x1-x0)*height:
+        return False
+    # A second pair of feet can belong to a person standing behind the lead.
+    joints = {j['name']: j for j in other['joints'] if j['score'] >= .3}
+    if 'left_ankle' in joints or 'right_ankle' in joints:
+        return False
+    distances = {}
+    for j in subject['joints']:
+        k = j['name']
+        if j['score'] >= .3 and k in joints:
+            distances[k] = hypot(j['x']-joints[k]['x'], j['y']-joints[k]['y'])
+    face = ('nose', 'left_eye', 'right_eye', 'left_ear', 'right_ear')
+    matches = sum(distances.get(k, height) < .05*height for k in face)
+    return (matches >= 3
+            and all(distances.get(s+'_shoulder', height) < .16*height for s in ('left', 'right'))
+            and any(distances.get(s+'_wrist', height) < .08*height for s in ('left', 'right')))
+
+
+def _one_subject(frames, track):
+    """Allow missed detections, but never infer a switch between performers."""
+    for row in frames:
+        people = [p for p in row['observations'] if p.get('inferenceKind') == 'detected-person']
+        if not people:
+            continue
+        if any(p.get('identityAmbiguous') for p in people):
+            return False
+        lead = [p for p in people if p['actorTrackId'] == track]
+        if len(lead) != 1:
+            return False
+        if any(not _nested_duplicate(lead[0], p) for p in people if p is not lead[0]):
+            return False
+    return True
+
+
 def _foreground_track(frames):
     """Follow one uninterrupted, central full-body subject past edge detections."""
     if len({row['shotId'] for row in frames}) != 1:
@@ -59,7 +100,13 @@ def _foreground_track(frames):
     track, hits = coverage.most_common(1)[0]
     path = candidates[track]
     count = len(frames)
-    if len(path) != count or hits < .9*count or sum(coverage.values())-hits > .1*count:
+    if hits < .9*count or sum(coverage.values())-hits > .1*count:
+        return None
+    if _one_subject(frames, track):
+        # Pass the ID, not a manual observation map. Normal motion building
+        # retains identity checks and timing through detection dropouts.
+        return track, None
+    if len(path) != count:
         return None
     # The box tracker flags near ties when people enter from the edge.
     # Require a continuous torso even at those frames and reject close passes.
@@ -303,6 +350,8 @@ def run(image, video=None, *, back=None, side=None, details=(), outer=None, regi
         if not actor and not selection and len(tracks) > 1:
             auto = _foreground_track(report['frames'])
             context['foregroundTrack'] = auto[0] if auto else None
+            if auto and auto[1] is None:
+                actor = auto[0]
         if sheet:
             texture = project.import_reference(root, sheet, role='surface', origin='generated',
                                                references=sources, receipt='chat-outfit-v1' if identity else 'chat-cutouts-v1')
