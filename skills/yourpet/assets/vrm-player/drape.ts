@@ -242,6 +242,7 @@ export function bindDrape(vrm: VRM) {
   const cage = hemCage(radius,halfDepth,bands[waist],drop)
   const hips = vrm.humanoid.getRawBoneNode('hips')!
   const anchorHeight = hips.getWorldPosition(new Vector3()).y
+  const stretch = 1.12
   const waistY = bottom+drop
   const panelTop = vrm.humanoid.getRawBoneNode('upperChest')!.getWorldPosition(new Vector3()).y
   const panel = panelField(radius,halfDepth,panelTop,bottom,hips,anchorHeight)
@@ -304,7 +305,7 @@ export function bindDrape(vrm: VRM) {
       socket:new Vector3(),bend:new Vector3(),calf:new Vector3(),inverseBoot:new Quaternion(),
       segments:[thigh+.026*length,shin].map(radius=>({radius,link:new Vector3(),start:new Vector3(),
         prior:new Vector3(),from:new Vector3(),rotation:new Quaternion(),lengthSq:0})),
-      centre, extent, corners,
+      shoe, centre, extent, corners,
       ankle:new Vector3(), outward:new Vector3(), boot:new Vector3(),
       swing:new Quaternion(),plane:new Vector3(), support:0, lift:0,
       direction:new Vector3(), start:new Vector3(), axis:new Vector3(), radius:Math.min(radius*.40,length*.22),
@@ -432,6 +433,16 @@ export function bindDrape(vrm: VRM) {
         // the heel would stretch the rim by the full stride of the foot.
         const rootDepth = bands[waist]*Math.hypot(leg.outward.x,leg.outward.z*halfDepth/radius)
         const rootY = bottom+drop-anchorHeight
+        leg.inverseBoot.copy(rotation).invert()
+        // A top that ends at the hip socket cannot wrap around a distant
+        // raised foot. Use the same stretch limit as the meridian tether.
+        if (anchorHeight-bottom < leg.thigh) {
+          shift.copy(leg.outward).multiplyScalar(rootDepth)
+          shift.y = rootY
+          shift.sub(leg.ankle).applyQuaternion(leg.inverseBoot)
+          const reach = stretch*Math.hypot(drop,radius-bands[waist])
+          leg.lift *= 1-MathUtils.smoothstep(leg.shoe.distanceToPoint(shift),.75*reach,reach)
+        }
         let angle = 0, highest = -Infinity
         // Use the support of the rotated box. Its furthest point along a
         // tilted normal is often a toe corner, away from both axial radii.
@@ -444,7 +455,6 @@ export function bindDrape(vrm: VRM) {
         angle = Math.min(Math.PI/2,angle)
         leg.plane.copy(leg.outward).multiplyScalar(Math.cos(angle))
         leg.plane.y = Math.sin(angle)
-        leg.inverseBoot.copy(rotation).invert()
         tmp.copy(leg.plane).applyQuaternion(leg.inverseBoot).multiply(leg.extent)
         leg.support = leg.boot.dot(leg.plane) + Math.abs(tmp.x)+Math.abs(tmp.y)+Math.abs(tmp.z) + .2*leg.radius
       }
@@ -521,7 +531,7 @@ export function bindDrape(vrm: VRM) {
       const scale = bands[waist]/Math.max(bands[waist],Math.hypot(x,z*radius/halfDepth))
       origin.set(x*scale,waistY,z*scale)
       shift.subVectors(posed,origin)
-      const reach = 1.12*rest.distanceTo(origin)
+      const reach = stretch*rest.distanceTo(origin)
       target.copy(origin).add(shift.clampLength(0,reach))
     },projectPanel,advance)
     for (const {p,n,positions,normals,moving,cells} of sections) {
